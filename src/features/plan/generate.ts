@@ -22,6 +22,7 @@ import { modeTracksFood } from "./model";
 import { validatePlan } from "./validate";
 import { fallbackPlan } from "./fallbackTemplates";
 import { toIntInRange } from "../num";
+import { shorten } from "../shorten";
 
 /**
  * Kept deliberately small: a plan is a summary, an optional calorie number and
@@ -116,7 +117,7 @@ function inferKind(text: string): GeneratedGoal["kind"] {
  */
 function coerceGoal(g: unknown): GeneratedGoal | null {
   if (typeof g === "string") {
-    const label = g.trim().slice(0, 120);
+    const label = shorten(g, 120);
     return label ? { label, kind: inferKind(label) } : null;
   }
   if (!g || typeof g !== "object") return null;
@@ -125,12 +126,12 @@ function coerceGoal(g: unknown): GeneratedGoal | null {
   for (const k of GOAL_LABEL_KEYS) {
     const v = go[k];
     if (typeof v === "string" && v.trim()) {
-      label = v.trim().slice(0, 120);
+      label = shorten(v, 120);
       break;
     }
   }
   if (!label) return null;
-  const detail = typeof go.detail === "string" ? go.detail.trim().slice(0, 200) : undefined;
+  const detail = typeof go.detail === "string" ? shorten(go.detail, 200) : undefined;
   const kind = VALID_KINDS.has(go.kind as GeneratedGoal["kind"])
     ? (go.kind as GeneratedGoal["kind"])
     : inferKind(`${label} ${detail ?? ""}`);
@@ -176,8 +177,8 @@ function parseCore(raw: string): CoreParse {
   }
   if (goals.length === 0) return { plan: null, kind: "no_goals" };
   const summary =
-    typeof inner.summary === "string" ? inner.summary.trim().slice(0, 200)
-    : typeof inner.overview === "string" ? (inner.overview as string).trim().slice(0, 200)
+    typeof inner.summary === "string" ? shorten(inner.summary, 200)
+    : typeof inner.overview === "string" ? shorten(inner.overview as string, 200)
     : "Your plan";
   return {
     plan: {

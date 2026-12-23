@@ -16,6 +16,7 @@
 import type { FoodItem, FoodSource } from "../../types";
 import { newId } from "../../data/id";
 import { parseServingGrams } from "./serving";
+import { shorten } from "../shorten";
 
 /**
  * The nutrition block both prompts ask for, verbatim. Sharing the text is the
@@ -73,7 +74,7 @@ export function sanitizeNote(s: string): string {
   if (!s) return "";
   const noUrls = s.replace(/https?:\/\/\S+/gi, "").replace(/www\.\S+/gi, "");
   // eslint-disable-next-line no-control-regex
-  return noUrls.replace(/[\x00-\x1f]/g, " ").trim().slice(0, 200);
+  return shorten(noUrls.replace(/[\x00-\x1f]/g, " "), 200);
 }
 
 export interface BuildOptions {
@@ -95,7 +96,7 @@ export function buildParsedFood(
   confidence: number,
   opts: BuildOptions,
 ): FoodItem | null {
-  const name = str(o.name).slice(0, NAME_MAX);
+  const name = shorten(str(o.name), NAME_MAX);
   if (!name) return null;
 
   const calories = inRange(o.calories, CORE_MAX.calories);
@@ -104,7 +105,7 @@ export function buildParsedFood(
   const fat = inRange(o.fat, CORE_MAX.fat);
   if (calories === null || protein === null || carbs === null || fat === null) return null;
 
-  const servingSize = str(o.servingSize).slice(0, 60) || "1 serving";
+  const servingSize = shorten(str(o.servingSize), 60) || "1 serving";
 
   const food: FoodItem = {
     id: opts.barcode ?? newId(),
@@ -126,7 +127,7 @@ export function buildParsedFood(
     },
   };
 
-  const brand = str(o.brand).slice(0, NAME_MAX);
+  const brand = shorten(str(o.brand), NAME_MAX);
   if (brand) food.brand = brand;
   if (opts.barcode) food.barcode = opts.barcode.replace(/\D/g, "");
 

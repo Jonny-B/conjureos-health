@@ -19,6 +19,7 @@ import type { FoodItem } from "../types";
 import { newId } from "../data/id";
 import { coerceFinite } from "./num";
 import { GROUP_NAME_MAX, suggestGroupName } from "./grouping";
+import { shorten } from "./shorten";
 
 const SYSTEM = `You are a nutrition-estimation assistant for a calorie-tracking app.
 The user describes food they ate (as text, and/or a photo). Return a JSON object
@@ -150,7 +151,7 @@ function parseGroupName(raw: string): string {
   try {
     const json = JSON.parse(extractJson(raw)) as { groupName?: unknown };
     if (typeof json.groupName !== "string") return "";
-    return json.groupName.trim().slice(0, GROUP_NAME_MAX);
+    return shorten(json.groupName, GROUP_NAME_MAX);
   } catch {
     return "";
   }
@@ -207,11 +208,11 @@ const macro = (v: unknown, max: number): number | null => {
 function toFoodItem(v: unknown): FoodItem | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  const name = typeof o.name === "string" ? o.name.trim().slice(0, 80) : "";
+  const name = typeof o.name === "string" ? shorten(o.name, 80) : "";
   if (!name) return null;
   const servingSize =
     typeof o.servingSize === "string" && o.servingSize.trim()
-      ? o.servingSize.trim().slice(0, 40)
+      ? shorten(o.servingSize, 40)
       : "1 serving";
   const calories = macro(o.calories, 5000);
   const protein = macro(o.protein, 500);

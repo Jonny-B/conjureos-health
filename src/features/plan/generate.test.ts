@@ -68,6 +68,19 @@ describe("createPlan", () => {
     expect("program" in res.plan).toBe(false);
   });
 
+  // Live finding L24: "a steady plan to your 77.5 kg goal befor".
+  it("cuts long answers on a word or a sentence", async () => {
+    const long = "A steady plan to reach your 77.5 kg goal before the spring with meals that keep you full and going";
+    complete.mockResolvedValueOnce(JSON.stringify({ summary: `${long}, ${long}, ${long}`, goals: [{ label: `${long} ${long}`, kind: "habit", detail: `${long}. ${long}. ${long}` }] }));
+    const res = await createPlan(input, liability);
+    expect(res.gen.summary).toMatch(/ [a-z]+…$/);
+    expect(`${long} `).toContain(` ${/([a-z]+)…$/.exec(res.gen.summary)![1]} `);
+    const goal = res.plan.goals[0]!;
+    expect(goal.label.length).toBeLessThanOrEqual(120);
+    expect(`${long} ${long} `).toContain(`${goal.label.slice(0, -1)} `);
+    expect(goal.detail).toBe(`${long}. ${long}.`);
+  });
+
   it("never asks for workouts", async () => {
     complete.mockResolvedValueOnce(GOOD_CORE);
     await createPlan(input, liability);

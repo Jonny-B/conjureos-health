@@ -57,6 +57,7 @@ import {
   SearchIcon,
   TrashIcon,
 } from "../components/icons";
+import { shorten } from "../features/shorten";
 
 /** The three logging surfaces, each reached directly from a meal's buttons. */
 export type AddMode = "search" | "scan" | "ai";
@@ -972,7 +973,7 @@ function AiMode({
           </ul>
           <button className="btn primary block" disabled={logging} onClick={logAll}>
             {grouped
-              ? `Log “${(groupName.trim() || suggestGroupName(items)).slice(0, 30)}” to ${MEAL_LABELS[meal]}`
+              ? `Log “${shorten(groupName.trim() || suggestGroupName(items), 30)}” to ${MEAL_LABELS[meal]}`
               : `Log ${items.length} item${items.length === 1 ? "" : "s"} to ${MEAL_LABELS[meal]}`}
           </button>
         </>
