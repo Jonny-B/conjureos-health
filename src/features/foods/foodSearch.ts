@@ -20,15 +20,17 @@ import * as off from "./openFoodFacts";
 import * as usda from "./usda";
 import * as conjure from "./conjureHealthDb";
 import { searchCustomFoods } from "./customFoods";
-import type { SearchProvider } from "./http";
+import { LookupUnansweredError, type SearchProvider } from "./http";
 
 const CACHE_PATH = "food-cache.json";
 const CACHE_VERSION = 2 as const;
 
 interface BarcodeCache {
   v: typeof CACHE_VERSION;
-  // barcode -> FoodItem, or null when a prior lookup found nothing.
+  // barcode -> FoodItem, or null when every database answered and none knew it.
   entries: Record<string, FoodItem | null>;
+  /** Set once `entries` holds only what the note on `loadCache` allows. */
+  checked?: true;
   /**
    * barcode -> the user's own corrected food, from the "Looks wrong" flow.
    *
@@ -45,12 +47,23 @@ interface BarcodeCache {
 
 let cache: BarcodeCache | null = null;
 
+/**
+ * Older versions also kept a null for a lookup that got no answer, and a food
+ * at 0 calories when the database had no figure for it. Neither can be told
+ * from the real thing afterwards, so both are forgotten once and asked again.
+ */
 async function loadCache(): Promise<BarcodeCache> {
   if (cache) return cache;
   const loaded = await readJson<BarcodeCache>(CACHE_PATH, { v: CACHE_VERSION, entries: {} });
   if (loaded.v !== CACHE_VERSION || typeof loaded.entries !== "object") {
-    cache = { v: CACHE_VERSION, entries: {} };
+    cache = { v: CACHE_VERSION, entries: {}, checked: true };
   } else {
+    if (!loaded.checked) {
+      for (const [code, food] of Object.entries(loaded.entries)) {
+        if (!food || !food.perServing.calories) delete loaded.entries[code];
+      }
+      loaded.checked = true;
+    }
     cache = loaded;
   }
   return cache;
@@ -61,22 +74,13 @@ async function loadCache(): Promise<BarcodeCache> {
  *
  * Order: the VFS cache (including remembered misses, so a repeat scan of an
  * unknown item doesn't re-roundtrip), then the Conjure Health DB, then Open
- * Food Facts directly. Returns null when nobody knows it; never throws.
- *
- * `opts.log: false` skips the scan-attempt record (the barcode, platform and
- * time zone sent to tune provider hit rates). The app's own scanner logs; a
- * lookup another app asked for through `findFood` does not, since the user
- * didn't scan anything.
+ * Food Facts directly. Null means both answered and neither knows it. Throws
+ * `LookupUnansweredError` when one of them did not answer and the other had
+ * nothing; that is not remembered, so the next try asks again.
  */
-export async function lookupBarcode(
-  barcode: string,
-  signal?: AbortSignal,
-  opts: { log?: boolean } = {},
-): Promise<FoodItem | null> {
+export async function lookupBarcode(barcode: string, signal?: AbortSignal): Promise<FoodItem | null> {
   const code = barcode.replace(/\D/g, "");
   if (!code) return null;
-  const logScanAttempt: typeof conjure.logScanAttempt =
-    opts.log === false ? async () => {} : conjure.logScanAttempt;
 
   const c = await loadCache();
   const fixed = c.corrections?.[code];
@@ -85,40 +89,22 @@ export async function lookupBarcode(
     return c.entries[code] ?? null;
   }
 
-  const t0 = performance.now();
-
-  // Step 1: Conjure Health DB (the Edge Function itself checks OFF + backfills on hit).
-  const ours = await conjure.lookupBarcode(code, signal);
-  if (ours) {
-    void logScanAttempt({
-      barcode: code,
-      resolvedFrom: "our_db",
-      durationMs: performance.now() - t0,
-    });
-    c.entries[code] = ours;
-    await writeJson(CACHE_PATH, c);
-    return ours;
+  // The Conjure Health DB first (the Edge Function itself checks OFF and
+  // backfills on a hit), then OFF directly: for a build with no database, one
+  // that did not answer, and a barcode ours holds but does not serve.
+  let unanswered = false;
+  for (const provider of [conjure, off]) {
+    try {
+      const food = await provider.lookupBarcode(code, signal);
+      if (!food) continue;
+      c.entries[code] = food;
+      await writeJson(CACHE_PATH, c);
+      return food;
+    } catch {
+      unanswered = true;
+    }
   }
-
-  // Step 2: OFF direct fallback. Only useful when the Edge Function is unreachable
-  // (DEMO mode, network outage); the server side already tried OFF in step 1 when live.
-  const offItem = await off.lookupBarcode(code, signal);
-  if (offItem) {
-    void logScanAttempt({
-      barcode: code,
-      resolvedFrom: "off",
-      durationMs: performance.now() - t0,
-    });
-    c.entries[code] = offItem;
-    await writeJson(CACHE_PATH, c);
-    return offItem;
-  }
-
-  void logScanAttempt({
-    barcode: code,
-    resolvedFrom: "miss",
-    durationMs: performance.now() - t0,
-  });
+  if (unanswered) throw new LookupUnansweredError(code);
   c.entries[code] = null;
   await writeJson(CACHE_PATH, c);
   return null;

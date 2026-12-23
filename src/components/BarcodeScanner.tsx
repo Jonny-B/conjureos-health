@@ -115,7 +115,7 @@ export function BarcodeScanner({
           if (caps?.torch) setHasTorch(true);
         }
 
-        const code = await scanFromVideo(video, { signal: controller.signal, timeoutMs: 60_000 });
+        const code = await scanFromVideo(video, { signal: controller.signal });
         if (code && !controller.signal.aborted) {
           // Freeze FIRST. The parent's onDetected kicks off a barcode lookup
           // that can take seconds over the network; leaving the feed live and

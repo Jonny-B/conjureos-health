@@ -31,21 +31,20 @@ export function isScanSupported(): boolean {
 }
 
 /**
- * Continuously scan a live <video> element until a barcode is read, the
- * AbortSignal fires, or `timeoutMs` elapses. Resolves with the raw barcode
- * string, or null on timeout/abort. The caller owns the video stream lifecycle.
+ * Continuously scan a live <video> element until a barcode is read or the
+ * AbortSignal fires. There is no time limit: the camera view looks live for as
+ * long as it is open, so it has to be. Resolves with the raw barcode string, or
+ * null when aborted. The caller owns the video stream lifecycle.
  */
 export async function scanFromVideo(
   video: HTMLVideoElement,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+  opts: { signal?: AbortSignal } = {},
 ): Promise<string | null> {
   const C = ctor();
   if (!C) return null;
   const detector = new C({ formats: FORMATS });
-  const deadline = Date.now() + (opts.timeoutMs ?? 30_000);
 
-  while (Date.now() < deadline) {
-    if (opts.signal?.aborted) return null;
+  while (!opts.signal?.aborted) {
     if (video.readyState >= 2 && video.videoWidth > 0) {
       try {
         const found = await detector.detect(video);
@@ -60,8 +59,8 @@ export async function scanFromVideo(
   return null;
 }
 
-/** Validate a manually-typed barcode (EAN/UPC are 8–14 digits). */
+/** Validate a manually-typed barcode: 6 digits (UPC-E) to 14, like the scanner. */
 export function isValidBarcode(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
-  return digits.length >= 8 && digits.length <= 14;
+  return digits.length >= 6 && digits.length <= 14;
 }

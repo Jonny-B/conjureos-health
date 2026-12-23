@@ -37,6 +37,18 @@ export function withTimeout(signal: AbortSignal | undefined, ms: number): AbortS
   return controller.signal;
 }
 
+/**
+ * A barcode nobody could be asked about: offline, timed out or refused. Thrown
+ * rather than returned as null, which means every database answered and none
+ * knows it. The message is shown to the person and to other apps.
+ */
+export class LookupUnansweredError extends Error {
+  constructor(barcode: string) {
+    super(`The food databases did not answer, so barcode ${barcode} could not be looked up. Try again in a minute.`);
+    this.name = "LookupUnansweredError";
+  }
+}
+
 /** The two providers a text search asks. */
 export type SearchProvider = "usda" | "openfoodfacts";
 

@@ -674,10 +674,10 @@ describe("estimateNutrition", () => {
 });
 
 describe("findFood", () => {
-  it("looks a barcode up without logging a scan the user never made", async () => {
+  it("looks a barcode up", async () => {
     lookupBarcode.mockResolvedValueOnce(food("Greek yogurt", 146, { source: "openfoodfacts", brand: "Fage", barcode: "5200435000027" }));
     const res = (await call("findFood", { barcode: "5200435000027" })) as { foods: { name: string }[]; value: string };
-    expect(lookupBarcode).toHaveBeenCalledWith("5200435000027", undefined, { log: false });
+    expect(lookupBarcode).toHaveBeenCalledWith("5200435000027");
     expect(res.foods[0]).toMatchObject({ name: "Greek yogurt", brand: "Fage", calories: 146, source: "openfoodfacts" });
     expect(res.value).toBe("Fage Greek yogurt: 146 cal per 1 serving (from Open Food Facts)");
   });

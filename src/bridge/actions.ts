@@ -1121,8 +1121,7 @@ async function findFood(raw?: unknown): Promise<{ foods: FoundFood[]; value: str
     const code = asString(p.barcode, "barcode", 20).replace(/[\s-]/g, "");
     if (!/^\d{6,14}$/.test(code)) throw new Error("params.barcode must be 6 to 14 digits");
     asked = `barcode ${code}`;
-    // No scan-attempt log: the user didn't scan anything here.
-    const hit = await lookupBarcode(code, undefined, { log: false });
+    const hit = await lookupBarcode(code);
     found = hit ? [hit] : [];
   } else {
     const query = asString(p.query, "query", 80);

@@ -1,8 +1,7 @@
 /**
  * Client SDK for the Conjure Health community food database (health-foods-db
- * Edge Function on the platform Supabase project). Fails OPEN: every call
- * returns null on transport error so the lookup chain in foodSearch.ts can
- * advance to OFF instead of blocking the user.
+ * Edge Function on the platform Supabase project). A call that gets no answer
+ * never blocks the user: a lookup says so, and foodSearch.ts goes on to OFF.
  *
  * The Edge Function URL is built from VITE_SUPABASE_URL baked at build time
  * (publish-store.yml sets it per dev/prod trigger). In a published build
@@ -12,13 +11,12 @@
 
 import type { FoodItem } from "../../types";
 import { getAccessToken, getIdentityToken } from "../../bridge/host";
+import { LookupUnansweredError, SEARCH_TIMEOUT_MS, withTimeout } from "./http";
 
 const FN_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)
   ? `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/health-foods-db`
   : "";
 const ANON = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ?? "";
-const APP_VERSION =
-  typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
 
 interface HealthFoodApi {
   id: string;
@@ -94,13 +92,15 @@ async function call<T>(
   }
 }
 
-function toFoodItem(row: HealthFoodApi): FoodItem {
+/** Null for a row with no calories on file, which is not the same as 0. */
+function toFoodItem(row: HealthFoodApi): FoodItem | null {
+  if (row.calories === null || row.calories === undefined) return null;
   const item: FoodItem = {
     id: row.id,
     source: "conjure_health",
     name: row.name,
     perServing: {
-      calories: row.calories ?? 0,
+      calories: row.calories,
       protein: row.proteinG ?? 0,
       carbs: row.carbsG ?? 0,
       fat: row.fatG ?? 0,
@@ -140,22 +140,22 @@ function toFoodItem(row: HealthFoodApi): FoodItem {
 /**
  * Look up a barcode in the community food DB. The Edge Function itself falls
  * through to Open Food Facts and backfills our DB on a hit, so a miss here
- * means neither source knew it. Returns null on any failure — callers treat an
- * unreachable DB the same as a miss and continue to the next provider.
+ * means neither source knew it. Null when it answered and has nothing, or when
+ * this build has no database to ask; throws when it did not answer.
  */
 export async function lookupBarcode(
   barcode: string,
   signal?: AbortSignal,
 ): Promise<FoodItem | null> {
   const code = barcode.replace(/\D/g, "");
-  if (!code) return null;
+  if (!code || !FN_URL || !ANON) return null;
   const res = await call<{ source: string; food: HealthFoodApi | null }>(
     "lookup",
     { barcode: code },
-    signal,
+    withTimeout(signal, SEARCH_TIMEOUT_MS),
   );
-  if (!res?.food) return null;
-  return toFoodItem(res.food);
+  if (!res) throw new LookupUnansweredError(code);
+  return res.food ? toFoodItem(res.food) : null;
 }
 
 /** Free-text search of the community food DB. Returns [] on any failure. */
@@ -169,7 +169,7 @@ export async function searchText(
     { query, limit },
     signal,
   );
-  return (res?.foods ?? []).map(toFoodItem);
+  return (res?.foods ?? []).map(toFoodItem).filter((f) => f !== null);
 }
 
 /** A food being submitted back to the community DB, tagged with how it was
@@ -241,27 +241,4 @@ export async function contribute(p: ContributePayload): Promise<ContributeResult
     acceptedAs: res.accepted_as,
     food: res.food ? toFoodItem(res.food) : null,
   };
-}
-
-/** Telemetry for one lookup: what was scanned or searched, which provider
- *  ultimately answered, and how long it took. */
-export interface ScanAttempt {
-  barcode?: string;
-  query?: string;
-  resolvedFrom: "our_db" | "off" | "usda" | "ai_label" | "ai_front" | "user_manual" | "miss";
-  durationMs?: number;
-}
-
-/** Record a lookup outcome so provider hit-rates can be tuned. Fire-and-
- *  forget: never throws and is not awaited on the user's critical path. */
-export async function logScanAttempt(a: ScanAttempt): Promise<void> {
-  await call("logScanAttempt", {
-    barcode: a.barcode,
-    query_text: a.query,
-    resolved_from: a.resolvedFrom,
-    duration_ms: a.durationMs,
-    app_version: APP_VERSION,
-    platform: navigator.platform,
-    client_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
 }

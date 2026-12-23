@@ -124,20 +124,18 @@ export function AddFoodScreen({
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
 
   // A deep link's barcode opens that food's details, exactly as a scan would.
-  // Nothing is logged until the user taps Log. No scan-attempt record: the
-  // user didn't scan anything.
+  // Nothing is logged until the user taps Log.
   useEffect(() => {
     if (!initialBarcode) return;
     let alive = true;
-    const missed = `Nothing found for barcode ${initialBarcode}. Search for it, or add it yourself.`;
-    lookupBarcode(initialBarcode, undefined, { log: false })
+    lookupBarcode(initialBarcode)
       .then((food) => {
         if (!alive) return;
         if (food) setSelected({ food });
-        else setLinkNotice(missed);
+        else setLinkNotice(`Nothing found for barcode ${initialBarcode}. Search for it, or add it yourself.`);
       })
-      .catch(() => {
-        if (alive) setLinkNotice(missed);
+      .catch((err: unknown) => {
+        if (alive) setLinkNotice(err instanceof Error ? err.message : String(err));
       });
     return () => {
       alive = false;
@@ -527,6 +525,10 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [missedBarcode, setMissedBarcode] = useState<string | null>(null);
+  // A lookup that got no answer: nothing is known about this barcode yet.
+  const [unanswered, setUnanswered] = useState<{ barcode: string; message: string } | null>(null);
+  // Bumped to start the camera again, since a read freezes it.
+  const [scanRun, setScanRun] = useState(0);
   const [capture, setCapture] = useState<CaptureMode>(null);
   const [pendingPreview, setPendingPreview] = useState<PendingPreview | null>(null);
   const busy = useRef(false);
@@ -539,6 +541,7 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
   const resolve = async (barcode: string) => {
     if (busy.current) return;
     busy.current = true;
+    setUnanswered(null);
     setStatus(`Looking up ${barcode}…`);
     try {
       const food = await lookupBarcode(barcode);
@@ -548,6 +551,9 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
         setStatus(null);
         setMissedBarcode(barcode);
       }
+    } catch (err) {
+      setStatus(null);
+      setUnanswered({ barcode, message: err instanceof Error ? err.message : String(err) });
     } finally {
       busy.current = false;
     }
@@ -610,6 +616,7 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
   return (
     <div className="mode-body scan-surface">
       <BarcodeScanner
+        key={scanRun}
         onDetected={resolve}
         onError={(m) => setStatus(m)}
         onEnterBarcode={() => setManualOpen((v) => !v)}
@@ -631,10 +638,28 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
         </div>
       )}
       {status && <div className="muted small">{status}</div>}
+      {unanswered && (
+        <>
+          <div className="muted small" role="status">
+            {unanswered.message}
+          </div>
+          <button className="btn primary block" onClick={() => resolve(unanswered.barcode)}>
+            Try again
+          </button>
+          <button
+            className="btn block"
+            onClick={() => {
+              setUnanswered(null);
+              setScanRun((n) => n + 1);
+            }}
+          >
+            Scan another
+          </button>
+        </>
+      )}
     </div>
   );
 }
-
 
 // ── AI (photograph a meal / describe it) ─────────────────────────────────
 
