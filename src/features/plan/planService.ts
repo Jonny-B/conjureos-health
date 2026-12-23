@@ -49,6 +49,13 @@ export async function loadPlan(): Promise<Plan | null> {
   return repo.getPlan().catch(() => null);
 }
 
+/** The same, with what other devices saved taken in first: for a change made to
+ *  a plan that was opened a while ago. */
+export async function latestPlan(): Promise<Plan | null> {
+  await (await getRepository()).refresh();
+  return loadPlan();
+}
+
 /**
  * The effective daily targets the diary should show: the plan's targets when it
  * tracks food, else the separately-stored Goals. Missing macros fall back to
