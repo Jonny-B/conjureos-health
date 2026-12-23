@@ -63,7 +63,7 @@ describe("mergeStores", () => {
     let clock = 0;
     const answers = () =>
       rnd(2)
-        ? { safety: { pregnant: !!rnd(2), injuries: ["x", "y", "z"].filter(() => rnd(2)), ...(rnd(3) ? { answeredAt: iso(clock) } : {}) }, ...(rnd(2) ? { safetyAsked: true } : { safetyOpen: { injuries: [`${rnd(3)}`] } }) }
+        ? { safety: { pregnant: !!rnd(2), injuries: ["x", "y", "z"].filter(() => rnd(2)), ...(rnd(3) ? { answeredAt: iso(clock) } : {}) }, ...(rnd(2) ? { safetyAsked: true } : { safetyOpen: { injuries: [`${rnd(3)}`] } }), ...(rnd(3) ? { safetyAskedAt: iso(clock) } : {}) }
         : {};
     for (let round = 0; round < 1000; round++) {
       const devices: StoreShape[] = [EMPTY, EMPTY, EMPTY].map(withNotes);
@@ -192,14 +192,25 @@ describe("mergeStores", () => {
     });
 
     it("are the last ones given, a no after a yes too, with what is still to be asked", () => {
-      const yes = answer(both, nine, { injuries: ["knee"], pregnant: true, answeredAt: iso(nine) }, { safetyOpen: { injuries: ["back"] } });
-      const later = answer(yes, fivePast, { answeredAt: iso(fivePast) }, { safetyAsked: true, safetyOpen: undefined });
+      const yes = answer(both, nine, { injuries: ["knee"], pregnant: true, answeredAt: iso(nine) }, { safetyOpen: { injuries: ["back"] }, safetyAskedAt: iso(nine) });
+      const later = answer(yes, fivePast, { answeredAt: iso(fivePast) }, { safetyAsked: true, safetyOpen: undefined, safetyAskedAt: iso(fivePast) });
       const all = merged(later, edit(yes, fivePast + MIN, { goalText: "longer" }));
       expect(all.plan).toMatchObject({ goalText: "longer", safety: { pregnant: false, injuries: [] }, safetyAsked: true });
       expect(all.plan).not.toHaveProperty("safetyOpen");
       const open = merged(yes, edit(both, fivePast, { goalText: "longer" })).plan;
       expect(open).toMatchObject({ safety: { pregnant: true, injuries: ["knee"] }, safetyOpen: { injuries: ["back"] } });
       expect(open).not.toHaveProperty("safetyAsked");
+    });
+
+    it("are not taken back by a question that came up later, and both are kept", () => {
+      const phone = answer(both, nine, { pregnant: true, answeredAt: iso(nine) }, { safetyAsked: true, safetyAskedAt: iso(nine) });
+      const open = { injuries: ["knee"], told: true };
+      const computer = answer(both, fivePast, {}, { safetyOpen: open, safetyAskedAt: iso(fivePast) });
+      const all = merged(phone, computer).plan;
+      expect(all).toMatchObject({ safety: { pregnant: true }, safetyOpen: open });
+      expect(all).not.toHaveProperty("safetyAsked");
+      // With no times, what is still open is asked.
+      expect(merged(answer(both, fivePast, {}), answer(both, nine, {}, { safetyOpen: open })).plan).toMatchObject({ safetyOpen: open });
     });
 
     it("with a time stand over ones without; of two without, all that is to be careful about is kept", () => {

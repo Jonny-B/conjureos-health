@@ -428,29 +428,35 @@ interface Asked {
   safety?: Answers & { pregnant?: boolean; cardiacFlag?: boolean; injuries?: string[] };
   safetyAsked?: boolean;
   safetyOpen?: object;
+  safetyAskedAt?: string;
 }
 
 /**
- * `last` with the safety answers given last on either copy of the plan: an edit
- * on a device that had not seen them must not take them back. When neither copy
- * says when, whatever calls for care on either is kept.
+ * `last` with the safety answers given last on either copy of the plan, and the
+ * questions that were open last: an edit on a device that had not seen them must
+ * not take them back, nor a question that came up since take back an answer.
  */
 function withLastAnswers(last: Plan, other: Plan): Plan {
   const copies: Asked[] = [last, other];
-  const [at, otherAt] = copies.map((p) => p.safety?.answeredAt ?? "") as [string, string];
-  // Of the same moment, the copy on which more of the asking is done.
-  const from: Asked =
-    at !== otherAt
-      ? copies[at > otherAt ? 0 : 1]!
-      : (copies.find((p) => p.safetyAsked) ?? copies.find((p) => p.safetyOpen) ?? last);
-  const out: Asked = { ...last, safety: from.safety, safetyAsked: from.safetyAsked, safetyOpen: from.safetyOpen };
-  for (const field of ["safety", "safetyAsked", "safetyOpen"] as const) if (out[field] === undefined) delete out[field];
-  if (at || otherAt || !copies.some((p) => p.safety)) return out as Plan;
-  const safety: NonNullable<Asked["safety"]> = { ...(last as Asked).safety };
-  for (const flag of ["pregnant", "cardiacFlag"] as const) if (copies.some((p) => p.safety?.[flag])) safety[flag] = true;
-  const injuries = new Set(copies.flatMap((p) => p.safety?.injuries ?? []));
-  if (injuries.size > (safety.injuries?.length ?? 0)) safety.injuries = [...injuries].sort();
-  return { ...out, safety } as Plan;
+  const latest = (at: (p: Asked) => string | undefined): Asked | undefined => {
+    const [a, b] = copies.map((p) => at(p) ?? "") as [string, string];
+    return a === b ? undefined : copies[a > b ? 0 : 1];
+  };
+  const asked: Asked =
+    latest((p) => p.safetyAskedAt) ?? copies.find((p) => p.safetyOpen) ?? copies.find((p) => p.safetyAsked) ?? last;
+  const out: Asked = { ...last, safetyAsked: asked.safetyAsked, safetyOpen: asked.safetyOpen, safetyAskedAt: asked.safetyAskedAt };
+  for (const field of ["safetyAsked", "safetyOpen", "safetyAskedAt"] as const) if (out[field] === undefined) delete out[field];
+  const given = latest((p) => p.safety?.answeredAt);
+  if (given) out.safety = given.safety;
+  else if (!out.safety?.answeredAt && copies.some((p) => p.safety)) {
+    // Neither says when: whatever calls for care on either is kept.
+    const safety: NonNullable<Asked["safety"]> = { ...out.safety };
+    for (const flag of ["pregnant", "cardiacFlag"] as const) if (copies.some((p) => p.safety?.[flag])) safety[flag] = true;
+    const injuries = new Set(copies.flatMap((p) => p.safety?.injuries ?? []));
+    if (injuries.size > (safety.injuries?.length ?? 0)) safety.injuries = [...injuries].sort();
+    out.safety = safety;
+  }
+  return out as Plan;
 }
 
 /** The parts of a plan's workouts that two devices add to. */
