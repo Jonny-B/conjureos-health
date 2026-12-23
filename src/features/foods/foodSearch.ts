@@ -15,7 +15,7 @@
  */
 
 import type { FoodItem } from "../../types";
-import { readJson, removeFile, writeJson, writeJsonOrThrow } from "../../bridge/vfs";
+import { removeFile, vfs, writeJsonOrThrow } from "../../bridge/vfs";
 import { newId } from "../../data/id";
 import { persist } from "../../data/saveFailure";
 import * as off from "./openFoodFacts";
@@ -31,7 +31,7 @@ interface BarcodeCache {
   v: typeof CACHE_VERSION;
   // barcode -> FoodItem, or null when every database answered and none knew it.
   entries: Record<string, FoodItem | null>;
-  /** Set once `entries` holds only what the note on `loadCache` allows. */
+  /** Set once `entries` holds only what the note on `readCache` allows. */
   checked?: true;
   /**
    * The user's own corrected foods, from the "Looks wrong" flow, under every
@@ -47,29 +47,63 @@ interface BarcodeCache {
   corrections?: Record<string, FoodItem>;
 }
 
-let cache: BarcodeCache | null = null;
-
 /**
+ * The food file as it is now. Read every time and never kept in memory: another
+ * open copy of the app or another device changes it too, and what they deleted
+ * or corrected must not come back from here.
+ *
  * Older versions also kept a null for a lookup that got no answer, and a food
  * at 0 calories when the database had no figure for it. Neither can be told
  * from the real thing afterwards, so both are forgotten once and asked again.
+ *
+ * Throws when the file is there and cannot be read.
  */
-async function loadCache(): Promise<BarcodeCache> {
-  if (cache) return cache;
-  const loaded = await readJson<BarcodeCache>(CACHE_PATH, { v: CACHE_VERSION, entries: {} });
-  if (loaded.v !== CACHE_VERSION || typeof loaded.entries !== "object") {
-    cache = { v: CACHE_VERSION, entries: {}, checked: true };
-  } else {
-    if (!loaded.checked) {
-      for (const [code, food] of Object.entries(loaded.entries)) {
-        if (!food || !food.perServing.calories) delete loaded.entries[code];
-      }
-      loaded.checked = true;
-    }
-    cache = loaded;
+async function readCache(): Promise<BarcodeCache> {
+  const empty: BarcodeCache = { v: CACHE_VERSION, entries: {}, checked: true };
+  if (!(await vfs.exists(CACHE_PATH))) return empty;
+  const text = await vfs.read(CACHE_PATH);
+  let loaded: BarcodeCache;
+  try {
+    loaded = JSON.parse(text) as BarcodeCache;
+  } catch {
+    return empty;
   }
-  return cache;
+  if (loaded?.v !== CACHE_VERSION || typeof loaded.entries !== "object") return empty;
+  if (!loaded.checked) {
+    for (const [code, food] of Object.entries(loaded.entries)) {
+      if (!food || !food.perServing.calories) delete loaded.entries[code];
+    }
+    loaded.checked = true;
+  }
+  return loaded;
 }
+
+/** The same for a lookup, which goes on without what it cannot read. */
+const loadCache = (): Promise<BarcodeCache> =>
+  readCache().catch(() => ({ v: CACHE_VERSION, entries: {}, checked: true }));
+
+let turn: Promise<unknown> = Promise.resolve();
+
+/** Changes to the food file, one at a time. */
+function inTurn(run: () => Promise<void>): Promise<void> {
+  const mine = turn.then(run);
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+/** Lay one change on the food file as it is now. */
+const changeCache = (change: (c: BarcodeCache) => void): Promise<void> =>
+  inTurn(async () => {
+    const c = await readCache();
+    change(c);
+    await writeJsonOrThrow(CACHE_PATH, c);
+  });
+
+/** Keep a barcode's answer. Best effort: it can be looked up again. */
+const rememberBarcode = (code: string, food: FoodItem | null): Promise<void> =>
+  changeCache((c) => {
+    c.entries[code] = food;
+  }).catch(() => {});
 
 /**
  * Resolve a barcode to a food across every provider, newest cache first.
@@ -99,16 +133,14 @@ export async function lookupBarcode(barcode: string, signal?: AbortSignal): Prom
     try {
       const food = await provider.lookupBarcode(code, signal);
       if (!food) continue;
-      c.entries[code] = food;
-      await writeJson(CACHE_PATH, c);
+      await rememberBarcode(code, food);
       return food;
     } catch {
       unanswered = true;
     }
   }
   if (unanswered) throw new LookupUnansweredError(code);
-  c.entries[code] = null;
-  await writeJson(CACHE_PATH, c);
+  await rememberBarcode(code, null);
   return null;
 }
 
@@ -131,12 +163,12 @@ export function literalKey(f: FoodItem): string {
  * stay unless they are to go too: they are not history.
  */
 export async function forgetFoods(withCorrections = false): Promise<void> {
-  const { corrections } = await loadCache();
   answers.clear();
-  cache = { v: CACHE_VERSION, entries: {}, checked: true };
-  if (withCorrections || !corrections) return removeFile(CACHE_PATH);
-  cache.corrections = corrections;
-  await writeJsonOrThrow(CACHE_PATH, cache);
+  await inTurn(async () => {
+    const corrections = withCorrections ? undefined : (await readCache()).corrections;
+    if (!corrections) return removeFile(CACHE_PATH);
+    await writeJsonOrThrow(CACHE_PATH, { v: CACHE_VERSION, entries: {}, checked: true, corrections });
+  });
 }
 
 const digits = (barcode: string | undefined) => (barcode ?? "").replace(/\D/g, "");
@@ -161,19 +193,22 @@ export async function rememberCorrection(wrong: FoodItem, fixed: FoodItem): Prom
   // One they typed in themselves is changed where it is saved, so a new name
   // is searchable.
   if (own) await replaceCustomFood(mine);
-  const c = await loadCache();
-  const corrections = { ...(c.corrections ?? {}) };
-  // Correcting a correction replaces it wherever it stood in.
-  for (const [key, food] of Object.entries(corrections)) {
-    if (food.id === wrong.id && food.source === wrong.source) corrections[key] = mine;
-  }
-  for (const key of [...correctionKeys(wrong), digits(fixed.barcode)]) {
-    if (key) corrections[key] = mine;
-  }
-  c.corrections = corrections;
-  // Drop any stale provider answer for the same code so there is one truth.
-  delete c.entries[digits(mine.barcode)];
-  await persist("your correction", writeJsonOrThrow(CACHE_PATH, c));
+  await persist(
+    "your correction",
+    changeCache((c) => {
+      const corrections = { ...(c.corrections ?? {}) };
+      // Correcting a correction replaces it wherever it stood in.
+      for (const [key, food] of Object.entries(corrections)) {
+        if (food.id === wrong.id && food.source === wrong.source) corrections[key] = mine;
+      }
+      for (const key of [...correctionKeys(wrong), digits(fixed.barcode)]) {
+        if (key) corrections[key] = mine;
+      }
+      c.corrections = corrections;
+      // Drop any stale provider answer for the same code so there is one truth.
+      delete c.entries[digits(mine.barcode)];
+    }),
+  );
   return mine;
 }
 
@@ -392,31 +427,31 @@ export async function searchFoods(
 }
 
 /**
- * The providers worth naming to the person after a search.
+ * The providers worth naming to another app or the assistant after a search.
  *
  * With nothing found, every provider that did not answer, since "no matches"
  * would be untrue. Beside a list, only USDA: it supplies most of the list and
  * answers reliably, so its silence (the platform key's hourly quota,
  * conjureos-fitness#70) means foods really are missing. Open Food Facts'
- * search endpoint is often slow or 503s, about one search in three or more, so
- * beside a list its silence is routine and naming it every time would teach
- * people to ignore the note.
+ * search endpoint is often slow or 503s, about one search in three or more.
+ * The person searching is told of that too (`unansweredNote`), since they can
+ * try again; an assistant's answer about one food is not worth it.
  */
 export function providersToName(unanswered: SearchProvider[], foundAny: boolean): SearchProvider[] {
   return foundAny ? unanswered.filter((p) => p === "usda") : unanswered;
 }
 
 /**
- * What a search says about providers that did not answer, or null when there
- * is nothing worth saying (see `providersToName`). With nothing found it
- * stands in for "No matches", which would be untrue; with foods found it says
- * the list may be short.
+ * What Add food says about providers that did not answer, beside its Try again
+ * button, or null when all of them did. With nothing found it stands in for
+ * "No matches", which would be untrue; with foods found it says what the list
+ * may be short of.
  */
 export function unansweredNote(unanswered: SearchProvider[], foundAny: boolean): string | null {
-  const named = providersToName(unanswered, foundAny);
-  if (named.length === 0) return null;
-  const names = named.map((p) => PROVIDER_NAMES[p]).join(" and ");
-  return foundAny
-    ? `${names} did not answer, so some foods may be missing. Try again in a minute.`
-    : `${names} did not answer. Try again in a minute, or add it yourself.`;
+  if (unanswered.length === 0) return null;
+  const names = unanswered.map((p) => PROVIDER_NAMES[p]).join(" and ");
+  if (!foundAny) return `${names} did not answer. Try again in a minute, or add it yourself.`;
+  return unanswered.includes("usda")
+    ? `${names} did not answer, so some foods may be missing.`
+    : `${names} did not answer, so brands may be missing.`;
 }

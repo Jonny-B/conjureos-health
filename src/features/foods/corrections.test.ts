@@ -6,12 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiaryEntry, FoodItem } from "../../types";
 
 const files: Record<string, string> = {};
-vi.mock("../../bridge/vfs", async (orig) => ({
-  ...(await orig<typeof import("../../bridge/vfs")>()),
-  readJson: async (path: string, fallback: unknown) => (path in files ? JSON.parse(files[path]!) : fallback),
-  writeJson: async (path: string, value: unknown) => void (files[path] = JSON.stringify(value)),
-  writeJsonOrThrow: async (path: string, value: unknown) => void (files[path] = JSON.stringify(value)),
-}));
+/** ConjureOS's file store, which every open copy of the app shares. */
+const vfs = {
+  exists: async (path: string) => path in files,
+  read: async (path: string) => files[path]!,
+  write: async (path: string, text: string) => void (files[path] = text),
+  rm: async (path: string) => void delete files[path],
+};
 let usdaFoods: FoodItem[] = [];
 let offFoods: FoodItem[] = [];
 vi.mock("./usda", async (orig) => ({
@@ -50,6 +51,7 @@ const found = async (q = "banana") => (await fs.searchFoods(q)).foods.map((f) =>
 
 beforeEach(async () => {
   for (const k of Object.keys(files)) delete files[k];
+  vi.stubGlobal("window", { __vfs: vfs });
   usdaFoods = [banana, food({ id: "9", name: "Banana chips", perServing: { calories: 519, protein: 2, carbs: 58, fat: 34 } })];
   offFoods = [];
   diary = [];
@@ -90,6 +92,43 @@ it("a food the person typed in is changed where it is saved, new name included",
   await fs.rememberCorrection(oats, fixed(oats, 300, { name: "Banana oats" }));
   await reopen();
   expect(await found("banana oats")).toEqual([["Banana oats", 300]]);
+});
+
+// Health review 10.
+describe("two open copies of the app", () => {
+  const scan = (copy: typeof fs) => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ status: 0 })));
+    return copy.lookupBarcode("222222").catch(() => null);
+  };
+  it("do not bring back what the other one deleted", async () => {
+    const computer = fs;
+    await computer.rememberCorrection(banana, fixed(banana, 89));
+    await reopen();
+    await fs.forgetFoods(true);
+    expect(files["food-cache.json"]).toBeUndefined();
+    await scan(computer);
+    expect(files["food-cache.json"]).not.toContain("corrections");
+    expect((await computer.searchFoods("banana")).foods[0]!.perServing.calories).toBe(120);
+  });
+
+  it("do not drop a correction the other one saved", async () => {
+    const computer = fs;
+    await computer.searchFoods("banana");
+    await reopen();
+    await fs.rememberCorrection(banana, fixed(banana, 89));
+    await scan(computer);
+    expect((await computer.searchFoods("banana")).foods[0]!.perServing.calories).toBe(89);
+    await reopen();
+    expect(await found()).toEqual([["Bananas, raw", 89], ["Banana chips", 519]]);
+  });
+
+  it("write nothing over a file that cannot be read", async () => {
+    await fs.rememberCorrection(banana, fixed(banana, 89));
+    const before = files["food-cache.json"];
+    vi.stubGlobal("window", { __vfs: { ...vfs, read: async () => Promise.reject(new Error("offline")) } });
+    await scan(fs);
+    expect(files["food-cache.json"]).toBe(before);
+  });
 });
 
 describe("Quick add", () => {

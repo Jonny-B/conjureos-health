@@ -274,6 +274,8 @@ function SearchMode({
   // passed off as "no matches" (conjureos-fitness#70).
   const [unanswered, setUnanswered] = useState<SearchProvider[]>([]);
   const [searching, setSearching] = useState(false);
+  // Bumped by Try again. A provider that answered is not asked twice.
+  const [asked, setAsked] = useState(0);
   const [recents, setRecents] = useState<RecentFood[]>([]);
   const [recipes, setRecipes] = useState<{ recipe: ListedRecipe; provider: string }[]>([]);
 
@@ -333,7 +335,7 @@ function SearchMode({
       controller.abort();
       clearTimeout(t);
     };
-  }, [trimmed, ready]);
+  }, [trimmed, ready, asked]);
 
   // "Search your other apps" — providers only expose list-all and may ignore
   // the filter, so we client-filter by title. Feature-detects: no provider →
@@ -361,6 +363,11 @@ function SearchMode({
   }, [trimmed, ready]);
 
   const missingNote = unansweredNote(unanswered, results.length > 0);
+  const tryAgain = (
+    <button className="link-btn" onClick={() => setAsked((n) => n + 1)}>
+      Try again
+    </button>
+  );
 
   return (
     <div className="mode-body">
@@ -408,7 +415,7 @@ function SearchMode({
           {searching && <div className="muted small">Searching Open Food Facts + USDA…</div>}
           {!searching && missingNote && results.length > 0 && (
             <div className="muted small" role="status">
-              {missingNote}
+              {missingNote} {tryAgain}
             </div>
           )}
           <FoodResultList
@@ -418,6 +425,7 @@ function SearchMode({
               searching ? "Searching…" : (missingNote ?? "No matches. Try a simpler term, or add it yourself.")
             }
           />
+          {!searching && missingNote && results.length === 0 && tryAgain}
           {!searching && results.length === 0 && (
             <button className="btn primary block add-own-food" onClick={() => onAddOwn(trimmed)}>
               Add "{trimmed}" as your own food

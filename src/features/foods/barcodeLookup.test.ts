@@ -6,11 +6,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const files: Record<string, string> = {};
-vi.mock("../../bridge/vfs", async (orig) => ({
-  ...(await orig<typeof import("../../bridge/vfs")>()),
-  readJson: async (path: string, fallback: unknown) => (path in files ? JSON.parse(files[path]!) : fallback),
-  writeJson: async (path: string, value: unknown) => void (files[path] = JSON.stringify(value)),
-}));
+/** ConjureOS's file store, which every open copy of the app shares. */
+const vfs = {
+  exists: async (path: string) => path in files,
+  read: async (path: string) => files[path]!,
+  write: async (path: string, text: string) => void (files[path] = text),
+  rm: async (path: string) => void delete files[path],
+};
 
 const NUTELLA = {
   status: 1,
@@ -26,6 +28,7 @@ beforeEach(async () => {
   for (const k of Object.keys(files)) delete files[k];
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("window", { __vfs: vfs });
   vi.resetModules();
   fs = await import("./foodSearch");
 });

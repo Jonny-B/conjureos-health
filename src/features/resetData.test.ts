@@ -24,6 +24,7 @@ const repo = {
 vi.mock("../data/repository", () => ({ getRepository: async () => repo }));
 vi.mock("../bridge/vfs", () => ({
   vfs: {
+    exists: async () => false,
     write: async (p: string) => rm(p),
     ls: async () => ["store.json", "ai-consent.json", "store.json.conflict.1760000000000", "ask-health.json.conflict-1760000000000"],
   },

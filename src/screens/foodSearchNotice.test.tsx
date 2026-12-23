@@ -70,6 +70,9 @@ async function searchFor(query: string) {
   });
 }
 
+const tryAgain = () =>
+  act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click());
+
 describe("Add food search", () => {
   it("says USDA did not answer instead of no matches", async () => {
     searchFoods.mockResolvedValue({ foods: [], unanswered: ["usda"] });
@@ -101,15 +104,29 @@ describe("Add food search", () => {
     await searchFor("oats");
     expect(container.textContent).toContain("Rolled oats");
     const status = container.querySelector('[role="status"]');
-    expect(status?.textContent).toBe("USDA did not answer, so some foods may be missing. Try again in a minute.");
+    expect(status?.textContent).toBe("USDA did not answer, so some foods may be missing. Try again");
   });
 
-  it("shows USDA's foods without a note when only Open Food Facts did not answer", async () => {
+  it("says brands are missing when only Open Food Facts did not answer, and asks again on a tap (L28)", async () => {
     searchFoods.mockResolvedValue({ foods: [{ ...oats, source: "usda" }], unanswered: ["openfoodfacts"] });
     await searchFor("oats");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Open Food Facts did not answer, so brands may be missing. Try again",
+    );
+    searchFoods.mockResolvedValue({ foods: [oats, { ...oats, id: "2", name: "Oat bar" }], unanswered: [] });
+    await tryAgain();
     expect(container.textContent).toContain("Rolled oats");
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(container.textContent).toContain("Oat bar");
     expect(container.querySelector('[role="status"]')).toBeNull();
-    expect(container.textContent).not.toContain("did not answer");
+  });
+
+  it("offers Try again when nobody answered and nothing was found", async () => {
+    searchFoods.mockResolvedValue({ foods: [], unanswered: ["usda", "openfoodfacts"] });
+    await searchFor("oats");
+    await tryAgain();
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(searchFoods).toHaveBeenCalledTimes(2);
   });
 
   it("still names Open Food Facts when nothing was found", async () => {
