@@ -122,7 +122,10 @@ async function readWorkoutsForDate(date: string): Promise<WorkoutBurn[]> {
   const start = new Date(`${date}T00:00:00`).getTime();
   const end = new Date(`${date}T23:59:59.999`).getTime();
   if (Number.isNaN(start) || Number.isNaN(end)) return [];
-  return readWorkouts(start, end).catch(() => []);
+  // The phone answers with every workout that touches the day. One that
+  // crosses midnight counts once, on the day it started.
+  const found = await readWorkouts(start, end).catch(() => []);
+  return found.filter((w) => !w.start || (w.start >= start && w.start <= end));
 }
 
 /**

@@ -24,6 +24,7 @@ import type { AskFrom } from "../features/ask/ask";
 import { findPatternsAsk, loadedFor, type LoadedRange } from "../features/ask/findPatterns";
 import { AiConsentSheet } from "../components/AiConsentSheet";
 import {
+  AI_AGREEMENT_NOT_SAVED,
   hasAiJournalConsent,
   readAiJournalConsent,
   recordAiJournalConsent,
@@ -32,6 +33,9 @@ import { JournalEntrySheet } from "../components/JournalEntrySheet";
 import { ChevronLeft, ChevronRight, DiamondIcon } from "../components/icons";
 
 type Units = Profile["units"];
+
+/** The phone app's web view has no print dialog, so the button would do nothing. */
+const canPrint = (): boolean => typeof window.print === "function" && !("ReactNativeWebView" in window);
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -82,7 +86,8 @@ export function JournalScreen({ units, nonce }: { units: Units; nonce: number })
   // follow-up in its sheet belongs to.
   const [asking, setAsking] = useState<{ question: string; from: AskFrom } | null>(null);
   // Open when "Find patterns" was pressed without a current agreement on file.
-  const [consenting, setConsenting] = useState(false);
+  // Counts the agreements that could not be saved, so the sheet can say so.
+  const [consenting, setConsenting] = useState<number | null>(null);
   const [editing, setEditing] = useState<JournalEvent | null>(null);
   // Bumped after an edit so both the day and the month grid re-read.
   const [localNonce, setLocalNonce] = useState(0);
@@ -143,7 +148,7 @@ export function JournalScreen({ units, nonce }: { units: Units; nonce: number })
 
   const askPatterns = async () => {
     if (!(await hasAiJournalConsent())) {
-      setConsenting(true);
+      setConsenting(0);
       return;
     }
     const consent = await readAiJournalConsent();
@@ -175,9 +180,11 @@ export function JournalScreen({ units, nonce }: { units: Units; nonce: number })
           <button className="btn small" disabled={shown === null} onClick={askPatterns}>
             <DiamondIcon size={15} /> Find patterns
           </button>
-          <button className="btn small" onClick={() => setPrintOpen(true)}>
-            Print
-          </button>
+          {canPrint() && (
+            <button className="btn small" onClick={() => setPrintOpen(true)}>
+              Print
+            </button>
+          )}
         </div>
       </div>
 
@@ -216,16 +223,18 @@ export function JournalScreen({ units, nonce }: { units: Units; nonce: number })
       <DayDetail day={day} units={units} onPick={setEditing} />
 
       {printOpen && <PrintSheet defaultFrom={from} defaultTo={to} units={units} onClose={() => setPrintOpen(false)} />}
-      {consenting && (
+      {consenting !== null && (
         <AiConsentSheet
+          key={consenting}
           purpose="patterns"
-          onCancel={() => setConsenting(false)}
+          notice={consenting > 0 ? AI_AGREEMENT_NOT_SAVED : undefined}
+          onCancel={() => setConsenting(null)}
           onAccept={async (includeNotes) => {
             // Persist BEFORE disclosing. If the agreement can't be saved we
             // have no record of it, so nothing is sent: an agreement that
             // survives only in memory is not a record.
             const stored = await recordAiJournalConsent(includeNotes);
-            setConsenting(false);
+            setConsenting((n) => (stored || n === null ? null : n + 1));
             if (stored) runPatterns(includeNotes);
           }}
         />
@@ -403,7 +412,7 @@ function PrintSheet({
                     <td className="print-kind">{e.kind}</td>
                     <td>
                       {e.label}
-                      {e.note ? ` — ${e.note}` : ""}
+                      {e.note ? ` (${e.note})` : ""}
                     </td>
                     <td className="print-detail">{e.detail ?? ""}</td>
                   </tr>

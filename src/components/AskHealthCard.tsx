@@ -17,7 +17,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ASK_SUGGESTIONS } from "../features/ask/ask";
-import { hasAiJournalConsent, recordAiJournalConsent } from "../features/aiConsent";
+import { AI_AGREEMENT_NOT_SAVED, hasAiJournalConsent, recordAiJournalConsent } from "../features/aiConsent";
 import { AiConsentSheet } from "./AiConsentSheet";
 import { DiamondIcon } from "./icons";
 
@@ -33,7 +33,7 @@ export function AskHealthCard({ onAsk }: { onAsk: (question: string) => void }) 
   // A question asked before consent is on file, parked here while the sheet
   // shows. Set only long enough to either fire on accept or drop on cancel:
   // this is not a second history, just a one-question waiting room.
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ question: string; tries: number } | null>(null);
 
   /**
    * Gate every question through the same consent check as "Find patterns",
@@ -44,7 +44,7 @@ export function AskHealthCard({ onAsk }: { onAsk: (question: string) => void }) 
   const ask = (question: string) => {
     void (async () => {
       if (await hasAiJournalConsent()) onAsk(question);
-      else setPending(question);
+      else setPending({ question, tries: 0 });
     })();
   };
 
@@ -108,16 +108,18 @@ export function AskHealthCard({ onAsk }: { onAsk: (question: string) => void }) 
       </section>
       {pending !== null && (
         <AiConsentSheet
+          key={pending.tries}
           purpose="ask"
+          notice={pending.tries > 0 ? AI_AGREEMENT_NOT_SAVED : undefined}
           onCancel={() => setPending(null)}
           onAccept={async (includeNotes) => {
             // Persist BEFORE disclosing: same contract as JournalScreen's
             // gate. An agreement that survives only in memory is not a
             // record, so a write failure must not still let the question through.
+            // The sheet then stays, says so, and keeps the question.
             const stored = await recordAiJournalConsent(includeNotes);
-            const q = pending;
-            setPending(null);
-            if (stored && q) onAsk(q);
+            setPending((cur) => (stored || !cur ? null : { ...cur, tries: cur.tries + 1 }));
+            if (stored) onAsk(pending.question);
           }}
         />
       )}

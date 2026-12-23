@@ -822,6 +822,13 @@ async function dayNutrition(raw?: unknown): Promise<{
   };
 }
 
+/** The days an average may count: today is not over, so it stays out unless
+ *  there is nothing else. */
+function fullDays<T extends { date: string }>(days: T[]): T[] {
+  const before = days.filter((d) => d.date !== todayISO());
+  return before.length ? before : days;
+}
+
 /**
  * Daily nutrition totals over a recent window, oldest first — for anything
  * that wants a trend rather than a single day. Capped at two weeks: a caller
@@ -843,14 +850,16 @@ async function recentNutrition(raw?: unknown): Promise<{
     consumed: s.consumed,
     exerciseCalories: s.exerciseCalories,
   }));
-  const logged = out.filter((d) => d.consumed.calories > 0);
+  const withFood = out.filter((d) => d.consumed.calories > 0);
+  const logged = fullDays(withFood);
   const avg = (k: keyof Macros) =>
     logged.length ? logged.reduce((n, d) => n + d.consumed[k], 0) / logged.length : 0;
   return {
     days: out,
     value: logged.length
       ? `${cal(avg("calories"))} and ${Math.round(avg("protein"))} g protein a day on average, ` +
-        `over the ${plural(logged.length, "day")} with food logged in the last ${days}`
+        `over the ${plural(logged.length, "day")} with food logged in the last ${days}` +
+        (logged.length < withFood.length ? ", not counting today" : "")
       : `Nothing logged in the last ${plural(days, "day")}`,
   };
 }
@@ -1568,7 +1577,7 @@ async function recentWellbeing(raw?: unknown): Promise<{ days: WellbeingDay[]; v
   const repo = await getRepository();
   const [days, units] = await Promise.all([Promise.all(dates.map(wellbeingFor)), unitsPref(repo)]);
   const slept = days.filter((d) => d.sleepMinutes > 0);
-  const drank = days.filter((d) => d.waterMl > 0);
+  const drank = fullDays(days.filter((d) => d.waterMl > 0));
   const parts: string[] = [];
   if (slept.length) {
     parts.push(`slept ${formatSleep(Math.round(slept.reduce((s, d) => s + d.sleepMinutes, 0) / slept.length))} a night`);
@@ -1577,11 +1586,14 @@ async function recentWellbeing(raw?: unknown): Promise<{ days: WellbeingDay[]; v
     parts.push(`drank ${fmtWater(drank.reduce((s, d) => s + d.waterMl, 0) / drank.length, units)} a day`);
   }
   const symptomCount = days.reduce((s, d) => s + d.symptoms.length, 0);
-  if (symptomCount) parts.push(plural(symptomCount, "symptom"));
+  const said = [
+    ...(parts.length ? [`on average ${parts.join(", ")}`] : []),
+    ...(symptomCount ? [`${plural(symptomCount, "symptom")} in all`] : []),
+  ];
   return {
     days,
-    value: parts.length
-      ? `Over the last ${plural(n, "day")}, on average: ${parts.join(", ")}`
+    value: said.length
+      ? `Over the last ${plural(n, "day")}: ${said.join("; ")}`
       : `Nothing logged in the last ${plural(n, "day")}`,
   };
 }

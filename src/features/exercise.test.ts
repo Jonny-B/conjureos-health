@@ -54,6 +54,17 @@ describe("exercise combine (wearable + in-app)", () => {
     expect(items.some((i) => i.source === "app")).toBe(true);
   });
 
+  // Bug hunt D8 H22: the phone returns it for both days.
+  it("counts a workout that crosses midnight once, on the day it started", async () => {
+    const late = wear({
+      start: new Date(`${DATE}T23:30:00`).getTime(),
+      end: new Date("2026-08-03T00:30:00").getTime(),
+    });
+    mockReadWorkouts.mockResolvedValue([late]);
+    expect(await exerciseCaloriesForDate(DATE)).toBe(250);
+    expect(await exerciseCaloriesForDate("2026-08-03")).toBe(0);
+  });
+
   it("excludes a removed wearable workout from the total but keeps it listed", async () => {
     mockReadWorkouts.mockResolvedValue([wear()]);
     const repo = await getRepository();
