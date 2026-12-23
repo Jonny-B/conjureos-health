@@ -4,7 +4,9 @@ import type { FoodItem, MealType, Profile } from "../types";
 import {
   fromServings,
   isVolume,
+  shownAmount,
   stepFor,
+  storedQuantity,
   toServings,
   unitsFor,
   UNIT_LABELS,
@@ -1015,12 +1017,7 @@ function MealItemEditor({
       ...item,
       name: trimmed.slice(0, 80),
       servingSize: serving.trim() || item.servingSize,
-      perServing: {
-        calories: Math.max(0, Math.round(cal)),
-        protein: Math.max(0, Math.round(protein)),
-        carbs: Math.max(0, Math.round(carbs)),
-        fat: Math.max(0, Math.round(fat)),
-      },
+      perServing: { calories: cal, protein, carbs, fat },
     });
   };
 
@@ -1080,14 +1077,14 @@ function NumBox({
   return (
     <label className="macro-edit plain">
       <span className="macro-edit-label">{label}</span>
-      <input
+      <NumberField
         className="macro-edit-input"
         aria-label={label}
-        inputMode="decimal"
-        type="text"
-        value={value === 0 ? "" : String(value)}
+        value={value || undefined}
         placeholder="0"
-        onChange={(e) => onChange(Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)}
+        min={0}
+        decimals={1}
+        onChange={(n) => onChange(n ?? 0)}
       />
     </label>
   );
@@ -1182,11 +1179,7 @@ function LogPanel({
       await repo.addDiaryEntry({
         date,
         meal,
-        // A typed weight is kept to the gram, so it gets a finer floor and
-        // precision than the serving stepper.
-        quantity: inServings
-          ? Math.max(MIN_QTY, Math.round(q * 100) / 100)
-          : Math.max(0.001, Math.round(q * 1000) / 1000),
+        quantity: storedQuantity(q),
         food,
       });
       if (recipeSlug) await markCooked(recipeSlug);
@@ -1226,7 +1219,7 @@ function LogPanel({
               keystroke made a typed "0.5" collapse to the floor mid-entry. */}
           <NumberField
             className="qty-input"
-            value={qty}
+            value={qty === undefined ? undefined : shownAmount(qty)}
             onChange={setQty}
             min={inServings ? MIN_QTY : 0}
             max={inServings ? 99 : 9999}

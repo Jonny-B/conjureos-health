@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ActivityLevel, GoalDirection, Profile, Sex } from "../types";
 import { ACTIVITY_LABELS } from "../features/goals";
-import { NumberField } from "./NumberField";
+import { NumberField, parseTyped } from "./NumberField";
 import { cmToIn, inToCm, weightToDisplay, weightToKg, weightUnit } from "../features/units";
 
 /**
@@ -144,7 +144,7 @@ function ImperialHeight({
 
   const push = (f: string, i: string) => {
     const ft = f.trim() === "" ? null : Number(f);
-    const inch = i.trim() === "" ? null : Number(i);
+    const inch = i.trim() === "" ? null : parseTyped(i);
     if (ft == null && inch == null) {
       onChange(undefined);
       return;
@@ -161,14 +161,14 @@ function ImperialHeight({
     }
   };
   const onIn = (v: string) => {
-    if (v === "" || /^\d{0,2}(\.\d{0,2})?$/.test(v)) {
+    if (v === "" || /^\d{0,2}([.,]\d{0,2})?$/.test(v)) {
       setInRaw(v);
       push(ftRaw, v);
     }
   };
   // 14" folds to +1' 2" when leaving the field, so the pair always reads sanely.
   const normalize = () => {
-    const inch = Number(inRaw);
+    const inch = parseTyped(inRaw);
     if (!Number.isFinite(inch) || inch < 12) return;
     const ft = Math.min(8, (Number(ftRaw) || 0) + Math.floor(inch / 12));
     const rem = Math.round((inch % 12) * 10) / 10;

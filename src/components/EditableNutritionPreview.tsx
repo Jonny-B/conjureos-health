@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FoodItem, Micros } from "../types";
 import { contribute } from "../features/foods/conjureHealthDb";
+import { NumberField } from "./NumberField";
 import { AlertTriangle, CheckIcon, ChevronLeft, ChevronRight } from "./icons";
 
 /** How the numbers on screen were arrived at. "user_fix" is the user
@@ -173,16 +174,14 @@ export function EditableNutritionPreview({
       </div>
 
       <div className={`calories-card${lowConfidence ? " low-confidence" : ""}`}>
-        <input
+        <NumberField
           className="estimate-calories-input"
           aria-label="Calories per serving"
-          inputMode="decimal"
-          type="text"
-          value={food.perServing.calories === 0 ? "" : String(food.perServing.calories)}
+          value={food.perServing.calories || undefined}
           placeholder="Tap to enter"
-          onChange={(e) =>
-            updateMacro("calories", Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)
-          }
+          min={0}
+          decimals={1}
+          onChange={(n) => updateMacro("calories", n ?? 0)}
         />
         <div className="calories-card-label">calories per serving</div>
       </div>
@@ -230,17 +229,11 @@ export function EditableNutritionPreview({
         </label>
         <label className="field">
           <span>Grams</span>
-          <input
-            className="text-input"
-            inputMode="decimal"
-            type="text"
-            value={food.servingGrams ?? ""}
-            onChange={(e) =>
-              update(
-                "servingGrams",
-                Number(e.target.value.replace(/[^0-9.]/g, "")) || undefined,
-              )
-            }
+          <NumberField
+            value={food.servingGrams}
+            min={0}
+            decimals={1}
+            onChange={(n) => update("servingGrams", n || undefined)}
           />
         </label>
       </div>
@@ -323,16 +316,14 @@ function MacroField(props: {
   return (
     <label className={`macro-edit ${props.tone}${props.full ? " full" : ""}`}>
       <span className="macro-edit-label">{props.label}</span>
-      <input
+      <NumberField
         className="macro-edit-input"
         aria-label={props.label}
-        inputMode="decimal"
-        type="text"
-        value={props.value === 0 ? "" : String(props.value)}
+        value={props.value || undefined}
         placeholder="0"
-        onChange={(e) =>
-          props.onChange(Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)
-        }
+        min={0}
+        decimals={1}
+        onChange={(n) => props.onChange(n ?? 0)}
       />
     </label>
   );
@@ -350,16 +341,7 @@ function MicroField({
   return (
     <label className={`more-nutrient-field${v != null ? " detected" : ""}`}>
       <span className="more-nutrient-field-label">{label}</span>
-      <input
-        inputMode="decimal"
-        type="text"
-        value={v ?? ""}
-        placeholder=""
-        onChange={(e) => {
-          const raw = e.target.value.replace(/[^0-9.]/g, "");
-          onChange(raw ? Number(raw) : undefined);
-        }}
-      />
+      <NumberField className="" value={v} min={0} decimals={2} onChange={onChange} />
     </label>
   );
 }

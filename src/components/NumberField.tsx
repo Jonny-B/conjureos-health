@@ -1,4 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+/** Digits with one point or comma, or "1,200" with commas between thousands. */
+const NUMERIC_SHAPE = /^(\d*([.,]\d*)?|\d{1,3}(,\d{3})+(\.\d*)?)$/;
+
+/** What typed text means as a number. A comma is a decimal point ("82,5"),
+ *  except before a group of three ("1,200"). NaN when it is not a number. */
+export function parseTyped(text: string): number {
+  return Number(/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(text) ? text.replace(/,/g, "") : text.replace(",", "."));
+}
 
 interface Props {
   /** The committed numeric value, or undefined when the field is empty. */
@@ -20,13 +29,17 @@ interface Props {
  * min and a partial "7" (toward "70") jumped to 25 mid-entry. This holds a
  * RAW STRING while editing, allows empty, emits the parsed value live
  * (unclamped, so multi-digit entry isn't fought), and only clamps + rounds on
- * blur. Same pattern the plan wizard already uses for height/weight.
+ * blur. Same pattern the plan wizard already uses for height/weight. A field
+ * nobody typed in is never rounded or reported, so a value more exact than the
+ * one shown survives a visit.
  */
 export function NumberField({ value, onChange, min, max, decimals = 0, className = "text-input", placeholder, "aria-label": ariaLabel }: Props) {
   const [raw, setRaw] = useState<string>(value != null ? String(value) : "");
   // Whether the field is currently being edited. Prop→field resync is suppressed
   // while focused (see below).
   const [focused, setFocused] = useState(false);
+  // Whether the person has typed since the field was last committed.
+  const typedIn = useRef(false);
 
   // Resync from the outside only when the committed value changes to something
   // the field isn't already showing (e.g. "Use recommended" sets goals). CRUCIAL:
@@ -38,7 +51,7 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
   // caret. While focused, the raw typed string is authoritative; blur clamps/rounds.
   useEffect(() => {
     if (focused) return;
-    const typed = raw.trim() === "" ? undefined : Number(raw);
+    const typed = raw.trim() === "" ? undefined : parseTyped(raw);
     if (value !== typed) setRaw(value != null ? String(value) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, focused]);
@@ -48,16 +61,18 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
       onChange(undefined);
       return;
     }
-    const n = Number(s);
+    const n = parseTyped(s);
     if (Number.isFinite(n)) onChange(n);
   };
 
   const commit = () => {
+    if (!typedIn.current) return;
+    typedIn.current = false;
     if (raw.trim() === "") {
       onChange(undefined);
       return;
     }
-    let n = Number(raw);
+    let n = parseTyped(raw);
     if (!Number.isFinite(n)) {
       setRaw("");
       onChange(undefined);
@@ -82,8 +97,9 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
       onFocus={() => setFocused(true)}
       onChange={(e) => {
         const v = e.target.value;
-        // Allow only a numeric shape (digits + one optional dot); empty allowed.
-        if (v === "" || /^\d*\.?\d*$/.test(v)) {
+        // Allow only a numeric shape; empty allowed.
+        if (NUMERIC_SHAPE.test(v)) {
+          typedIn.current = true;
           setRaw(v);
           emit(v);
         }

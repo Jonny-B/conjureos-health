@@ -47,14 +47,23 @@ export function toServings(amount: number, unit: AmountUnit, food: FoodItem): nu
   return (amount * GRAMS_PER[unit]) / food.servingGrams;
 }
 
-/** A serving multiplier → the same amount expressed in `unit`, rounded for
- *  display (whole g/ml, quarter cups, tenths otherwise). */
+/** A serving multiplier → the same amount expressed in `unit`, exactly. Round
+ *  only what is shown (`shownAmount`), or a change of unit changes the amount. */
 export function fromServings(servings: number, unit: AmountUnit, food: FoodItem): number {
   if (unit === "serving" || !food.servingGrams) return servings;
-  const v = (servings * food.servingGrams) / GRAMS_PER[unit];
-  if (unit === "g" || unit === "ml") return Math.round(v);
-  if (unit === "cup") return Math.round(v * 4) / 4;
-  return Math.round(v * 10) / 10;
+  return (servings * food.servingGrams) / GRAMS_PER[unit];
+}
+
+/** An amount as its box shows it: two decimals, and never 0 for some. */
+export function shownAmount(amount: number): number {
+  const r = Math.round(amount * 100) / 100;
+  return r === 0 && amount > 0 ? Number(amount.toPrecision(1)) : r;
+}
+
+/** The serving multiplier a diary entry keeps, fine enough for a weight typed
+ *  to the gram. */
+export function storedQuantity(servings: number): number {
+  return Math.max(0.001, Math.round(servings * 1000) / 1000);
 }
 
 /** Step for the +/- buttons in each unit. */
