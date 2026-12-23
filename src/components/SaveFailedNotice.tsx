@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { SAVE_FAILED_EVENT, type SaveFailedDetail } from "../data/saveFailure";
+import { dismissFailure, SAVE_FAILED_EVENT, standingFailure, type SaveFailedDetail } from "../data/saveFailure";
 
-/** Shows the plain message from a failed save until the user dismisses it. */
+/** Shows the plain message from a failed save until the user dismisses it, on
+ *  whichever screen they are by then. */
 export function SaveFailedNotice() {
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(standingFailure);
 
   useEffect(() => {
     const onFailed = (e: Event) => {
@@ -18,7 +19,14 @@ export function SaveFailedNotice() {
   return (
     <div className="notice notice-error save-failed-notice" role="alert">
       <span>{message}</span>
-      <button type="button" className="save-failed-dismiss" onClick={() => setMessage(null)}>
+      <button
+        type="button"
+        className="save-failed-dismiss"
+        onClick={() => {
+          dismissFailure();
+          setMessage(null);
+        }}
+      >
         OK
       </button>
     </div>

@@ -42,7 +42,8 @@ function openersNow(): HTMLElement[] {
 }
 
 export function useDialog(name: string, onClose: () => void, hold = false) {
-  const ref = useRef<HTMLDivElement>(null);
+  // State, not a ref: a component may draw its dialog later than it starts.
+  const [el, ref] = useState<HTMLDivElement | null>(null);
   // Read while rendering: an autoFocus inside moves focus before any effect.
   const [openers] = useState(openersNow);
   const latest = useRef({ onClose, hold });
@@ -51,10 +52,15 @@ export function useDialog(name: string, onClose: () => void, hold = false) {
     if (!latest.current.hold) latest.current.onClose();
   }, []);
 
+  const pressedInside = useRef(false);
+
   useEffect(() => {
-    const el = ref.current!;
+    if (!el) return;
     const me: OpenDialog = { el, openers };
-    open.push(me);
+    // On top, unless it opened with another already inside it: a child's effect
+    // runs first, and the inner one is the one in front.
+    const inner = open.findIndex((d) => el.contains(d.el));
+    open.splice(inner < 0 ? open.length : inner, 0, me);
     if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
 
     // On the document, because focus is on the page when the control that had it
@@ -87,13 +93,17 @@ export function useDialog(name: string, onClose: () => void, hold = false) {
         if (document.activeElement === back) return;
       }
     };
-  }, [openers, close]);
+  }, [el, openers, close]);
 
   return {
     close,
     layer: {
+      // Text selected inside and let go of out here clicks the layer too.
+      onMouseDown: (e: MouseEvent) => {
+        pressedInside.current = e.target !== e.currentTarget;
+      },
       onClick: (e: MouseEvent) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget && !pressedInside.current) close();
       },
     },
     dialog: { ref, role: "dialog", "aria-modal": true, "aria-label": name, tabIndex: -1 } as const,

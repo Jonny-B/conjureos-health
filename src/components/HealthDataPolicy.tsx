@@ -225,8 +225,8 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
             </li>
             <li>
               Your safety check answers stay with your profile when you clear or replace a plan,
-              so that the app never sets a calorie target they rule out. Answering again in Edit
-              plan changes them, and Delete everything removes them.
+              so that the app never sets a calorie target they rule out. Answering again, in Edit
+              plan or when you build a new one, changes them, and Delete everything removes them.
             </li>
             <li>
               To ask what we hold about you, get a copy of it, or delete it along with your
