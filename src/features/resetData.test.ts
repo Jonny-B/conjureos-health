@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { DEFAULT_GOALS, type Goals } from "../types";
 import { HISTORY_ITEMS, clearAllHistories, deleteEverything, visibleHistoryItems, type HistoryKind } from "./resetData";
 
 const calls: string[] = [];
@@ -18,11 +17,14 @@ const repo = {
   clearSymptoms: async () => void calls.push("symptoms"),
   clearPlan: async () => void calls.push("plan"),
   clearProfile: async () => void calls.push("profile"),
-  saveGoals: async (g: Goals) => void calls.push(`goals:${g.calories}`),
+  clearGoals: async () => void calls.push("goals"),
 };
 vi.mock("../data/repository", () => ({ getRepository: async () => repo }));
 vi.mock("../bridge/vfs", () => ({
-  vfs: { write: async (p: string) => rm(p) },
+  vfs: {
+    write: async (p: string) => rm(p),
+    ls: async () => ["store.json", "ai-consent.json", "store.json.conflict.1760000000000", "ask-health.json.conflict-1760000000000"],
+  },
   removeFile: async (p: string) => rm(p),
   readJson: async (_p: string, d: unknown) => d,
   writeJson: async () => {},
@@ -109,6 +111,11 @@ describe("deleteEverything (bug hunt D8 H13)", () => {
     for (const c of ["diary", "plan", "profile", "rm:custom-foods.json", "rm:food-cache.json", "rm:nutrition-summary.json"]) {
       expect(calls).toContain(c);
     }
+    expect(calls).toContain("rm:store.json.conflict.1760000000000");
+    expect(calls).toContain("rm:ask-health.json.conflict-1760000000000");
+    // The store is emptied by its own clears: a missing file reads as "nothing
+    // here yet", and another device would put its copy back.
+    expect(calls).not.toContain("rm:store.json");
     expect(calls.join()).not.toContain("consent");
   });
 
@@ -140,7 +147,7 @@ describe("stored files from older versions", () => {
   it("clears the old trainer memory with Current plan, the only row that reaches it", async () => {
     const { clearHistory } = await import("./resetData");
     await clearHistory("plan");
-    expect(calls).toEqual(["plan", `goals:${DEFAULT_GOALS.calories}`, "rm:coach.json"]);
+    expect(calls).toEqual(["plan", "goals", "rm:coach.json"]);
   });
 
   it("names no coach and no old name in any row a person reads", () => {

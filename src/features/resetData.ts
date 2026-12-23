@@ -19,8 +19,7 @@
  */
 
 import { getRepository } from "../data/repository";
-import { removeFile } from "../bridge/vfs";
-import { DEFAULT_GOALS } from "../types";
+import { removeFile, vfs } from "../bridge/vfs";
 import { CUSTOM_FOODS_PATH } from "./foods/customFoods";
 import { forgetFoods } from "./foods/foodSearch";
 import { removeNutritionSummary } from "./sharedSummary";
@@ -121,7 +120,7 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
         // the Plan tab with their old plan intact.
         () => repo.clearPlan(),
         // The plan's daily targets were copied into the stored goals.
-        () => repo.saveGoals({ ...DEFAULT_GOALS }),
+        () => repo.clearGoals(),
         // `coach.json` is the memory the removed trainer kept: a narrative
         // ABOUT the plan, so it goes with the plan. Nothing reads it and it has
         // no row of its own, so this is how a user wipes it. The Ask Health
@@ -153,8 +152,16 @@ export async function deleteEverything(): Promise<string[]> {
     ...historySteps(),
     ["Profile and units", () => repo.clearProfile()],
     ["Saved foods", () => every(() => removeFile(CUSTOM_FOODS_PATH), () => forgetFoods(true))],
+    ["Older copies of your files", removeConflictCopies],
     SUMMARY_STEP,
   ]);
+}
+
+/** ConjureOS keeps the losing copy of a file two devices changed beside it, as
+ *  `store.json.conflict.<ms>` (`.conflict-<ms>` from older phones). */
+async function removeConflictCopies(): Promise<void> {
+  const copies = (await vfs.ls("")).filter((name) => /\.conflict[.-]\d+$/.test(name));
+  await every(...copies.map((name) => () => removeFile(name)));
 }
 
 const historySteps = (): [string, () => Promise<void>][] =>
@@ -162,7 +169,7 @@ const historySteps = (): [string, () => Promise<void>][] =>
 
 /** Derived from the diary and read by ConjureOS Chat, so it goes with it (#1230). */
 const SUMMARY_STEP: [string, () => Promise<void>] = [
-  "The summary ConjureOS Chat reads",
+  "Summary for ConjureOS Chat",
   async () => {
     if (!(await removeNutritionSummary())) throw new Error("not removed");
   },

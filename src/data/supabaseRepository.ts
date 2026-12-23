@@ -154,6 +154,10 @@ export class SupabaseRepository implements Repository {
     await this.client.upsert("goals", { ...g }, "user_id");
   }
 
+  async clearGoals(): Promise<void> {
+    await this.client.remove("goals", "user_id=not.is.null");
+  }
+
   async listDiary(date: string): Promise<DiaryEntry[]> {
     const rows = await this.client.select<DiaryRow>(
       "diary_entries",

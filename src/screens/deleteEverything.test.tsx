@@ -83,11 +83,10 @@ it("asks, then deletes the whole store and every file but the agreements", async
   expect(stored().profile).not.toBeNull();
   await tap("Delete everything");
   expect(row("Delete everything").textContent).toContain("Deleted");
-  const { v, updatedAt, goals, ...rest } = stored();
+  const { v, updatedAt, sync, ...rest } = stored();
   expect(rest).toEqual({
-    profile: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [],
+    profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [],
   });
-  expect(goals).toEqual(DEFAULT_GOALS);
   for (const f of [...FILES, "food-cache.json"]) expect(await vfs.exists(f), f).toBe(false);
   expect(await vfs.read("ai-consent.json")).toBe(AGREED);
   expect(await vfs.read("health-consent.json")).toBe(AGREED);

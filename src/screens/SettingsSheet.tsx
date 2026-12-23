@@ -226,8 +226,8 @@ export function SettingsSheet({
           <div className="section-label">Reset health data</div>
           <div className="reset-list">
             <p className="muted small reset-warning">
-              Clearing is permanent. Only Delete everything, at the end, removes your
-              profile, units and saved foods.
+              Clearing is permanent, here and on your other devices. Only Delete everything, at the
+              end, removes your profile, units and saved foods.
             </p>
             {visibleHistoryItems().map((item) => (
               <ResetRow

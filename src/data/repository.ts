@@ -67,6 +67,8 @@ export interface Repository {
   getGoals(): Promise<Goals>;
   /** Replace the stored daily targets wholesale. */
   saveGoals(goals: Goals): Promise<void>;
+  /** Delete the stored daily targets, so getGoals gives the defaults again. */
+  clearGoals(): Promise<void>;
 
   /** Diary entries for one calendar date (YYYY-MM-DD). */
   listDiary(date: string): Promise<DiaryEntry[]>;

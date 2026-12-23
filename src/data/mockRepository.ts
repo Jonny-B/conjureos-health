@@ -392,6 +392,12 @@ export class MockRepository implements Repository {
     });
   }
 
+  async clearGoals(): Promise<void> {
+    await this.mutate((s) => {
+      s.goals = null;
+    });
+  }
+
   async listDiary(date: string): Promise<DiaryEntry[]> {
     return this.store.diary
       .filter((e) => e.date === date)
