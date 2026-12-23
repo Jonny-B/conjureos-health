@@ -379,6 +379,8 @@ function mergeProfiles(mine: Side<Profile | null>, theirs: Side<Profile | null>)
   const [last, other] = (p === q ? order(a, b) > 0 : q) ? [a, b] : [b, a];
   const out = { ...last.v } as unknown as Record<string, unknown>;
   const isGiven = (from: Profile, field: string): boolean => {
+    const told = answersOf(from);
+    if ((field === "age" && told?.ageGiven) || (field === "sex" && told?.sexGiven)) return true;
     const v = (from as unknown as Record<string, unknown>)[field];
     return v !== undefined && !(isPlaceholder(from) && v === (DEFAULT_PROFILE as unknown as Record<string, unknown>)[field]);
   };
@@ -396,9 +398,7 @@ function mergeProfiles(mine: Side<Profile | null>, theirs: Side<Profile | null>)
   const answers = answersOf(other.v);
   if (isLaterAnswer(answers, last.v)) {
     out.safety = answers;
-    for (const [field, given] of [["age", answers.ageGiven], ["sex", answers.sexGiven]] as const) {
-      if (given || isGiven(other.v, field)) out[field] = other.v[field];
-    }
+    for (const field of ["age", "sex"] as const) if (isGiven(other.v, field)) out[field] = other.v[field];
   }
   return { v: agreementAsGiven(out as unknown as Profile, other), at: last.at };
 }
@@ -552,19 +552,22 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
     const stamps: Times = {};
     const kept: { made: string; id: string; row: Row }[] = [];
     for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
-      const m = mine.get(id) && { v: mine.get(id)!, at: x.rows[kind]?.[id] ?? UNDATED + (x.before ?? "") };
-      const t = theirs.get(id) && { v: theirs.get(id)!, at: y.rows[kind]?.[id] ?? UNDATED + (y.before ?? "") };
-      const last = m && t ? (order(m, t) > 0 ? m : t) : (m ?? t)!;
-      const made = madeAt(last.v);
-      const dated = isDated(last.at);
-      const lives = (at: string): boolean => {
+      const lives = (made: string, at: string): boolean => {
         if (deleted[id] && !(isDated(at) && at > deleted[id]!)) return false;
         if (!cleared) return true;
         // The clocks' slack is for what was made just after a clear, not for an
         // edit, just before it, of what the clear was meant for.
         return isDated(at) ? at > (made && made <= cleared ? clearedAt : cleared) : made > cleared;
       };
-      if (!lives(last.at)) continue;
+      // What a delete or a clear took from one copy says nothing of the other's.
+      const [m, t] = [{ row: mine.get(id), notes: x }, { row: theirs.get(id), notes: y }].map(({ row, notes }) => {
+        const at = notes.rows[kind]?.[id] ?? UNDATED + (notes.before ?? "");
+        return row && lives(madeAt(row), at) ? { v: row, at } : undefined;
+      });
+      const last = m && t ? (order(m, t) > 0 ? m : t) : (m ?? t);
+      if (!last) continue;
+      const made = madeAt(last.v);
+      const dated = isDated(last.at);
       if (dated) stamps[id] = last.at;
       if (kind !== "dayLogs") {
         delete deleted[id];
@@ -572,7 +575,7 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
         continue;
       }
       // The note of a deletion stays, for what else on that day is older.
-      const day = mergeDay(m && { ...m, times: x.days?.[id] }, t && { ...t, times: y.days?.[id] }, lives);
+      const day = mergeDay(m && { ...m, times: x.days?.[id] }, t && { ...t, times: y.days?.[id] }, (at) => lives(made, at));
       kept.push({ made, id, row: dayFrom(id, day.facts) });
       putDay(sync, id, day.facts, day.times, dated ? last.at : undated);
     }

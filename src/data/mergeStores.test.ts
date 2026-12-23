@@ -82,7 +82,7 @@ describe("mergeStores", () => {
                   if (act === 4) s.water = [...s.water.filter((w) => w.id !== id), drink(id, T0 - rnd(5) * DAY, rnd(900))];
                   if (act === 5) s.water = s.water.filter((w) => w.id !== id);
                   if (act === 6) s.dayLogs[date] = { ...(s.dayLogs[date] ?? { date, goalsCompleted: [] }), ...(rnd(2) ? { weightKg: rnd(90) } : { excludedWearableKeys: [`${rnd(9)}`] }) } as never;
-                  if (act === 7) rnd(3) ? (s.profile = { ...DEFAULT_PROFILE, heightCm: 150 + rnd(9) }) : clearRows(s, clock, "water");
+                  if (act === 7) rnd(3) ? (s.profile = { ...DEFAULT_PROFILE, heightCm: 150 + rnd(9) }) : clearRows(s, clock, rnd(2) ? "water" : "dayLogs");
                   if (act === 9) s.profile = rnd(5) ? { ...(s.profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const }), units: rnd(2) ? "metric" : "imperial" } : null;
                   if (act === 9 && s.profile && rnd(2)) s.profile = { ...s.profile, ...(rnd(2) ? { age: 20 + rnd(9), safety: { pregnant: !!rnd(2), answeredAt: iso(clock), ageGiven: true } } : { weightKg: 60 + rnd(9) }) } as Profile;
                   if (act === 10) s.plan = rnd(4) ? plan(`p${rnd(3)}`, {}, { createdAt: iso(clock) }) : null;
@@ -97,8 +97,21 @@ describe("mergeStores", () => {
       expect(sameStore(mergeStores(b, ab), ab)).toBe(true);
       // Two that have both heard of each other hold the same, whatever the way.
       const viaC = mergeStores(mergeStores(ab, c), mergeStores(c, b));
-      expect(sameStore(mergeStores(viaC, ab), viaC)).toBe(true);
+      for (const s of [a, b, c, ab]) expect(sameStore(mergeStores(viaC, s), viaC)).toBe(true);
     }
+  });
+
+  it("a day logged after a clear stays, whatever a copy from before the clear says of it", () => {
+    const date = iso(T0).slice(0, 10);
+    const ticked = (goal: string) => ({ date, goalsCompleted: [goal] });
+    const before = change(EMPTY, T0, (s) => (s.dayLogs[date] = ticked("a")));
+    const cleared = change(before, T0 + 10 * MIN, (s) => clearRows(s, T0 + 10 * MIN, "dayLogs"));
+    // Ticked in an app from before the merge, which dates nothing.
+    const after: StoreShape = { ...EMPTY, dayLogs: { [date]: ticked("b") }, updatedAt: iso(T0 + 20 * MIN) };
+    const all = merged(cleared, after);
+    expect(all.dayLogs[date]!.goalsCompleted).toEqual(["b"]);
+    // Taken in again and again, or the file is written for ever.
+    expect(sameStore(mergeStores(all, before), all)).toBe(true);
   });
 
   it("two changes of the same moment are told apart the same way from either side", () => {
@@ -231,6 +244,10 @@ describe("mergeStores", () => {
     expect(merged(fresh, save(both, T0 + 2 * DAY, { ...mine, safety: told(T0 + 2 * DAY, { pregnant: false }) })).profile).toMatchObject({ age: 52, units: "imperial", safety: { pregnant: false } });
     // A new device that only chose units takes nothing away.
     expect(merged(asked, save(EMPTY, T0 + DAY, { ...blank, units: "imperial" })).profile).toEqual({ ...asked.profile, units: "imperial" });
+    // An age that was given stands, though it is the one a new profile starts with.
+    const usual = save(EMPTY, T0 + DAY, { ...blank, age: DEFAULT_PROFILE.age, safety: told(T0 + DAY) });
+    const older = save(EMPTY, T0, { ...blank, age: 24, safety: told(T0) });
+    expect(merged(usual, older).profile).toEqual(usual.profile);
     // Nor do they outlive a profile that was deleted.
     expect(merged(asked, change(both, T0 + DAY, (s) => (s.profile = null))).profile).toBeNull();
   });
