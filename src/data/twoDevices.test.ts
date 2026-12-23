@@ -2,7 +2,7 @@
  * Two devices on one account (bug hunt D8, Health H2 and Fitness F10). Each has
  * its own localStorage and its own copy of the account's files, synced the way
  * ConjureOS does it: whole file, last writer wins, the loser kept beside it as
- * store.json.conflict.<ms>.
+ * store.json.conflict.<ms>. storeWorld.test.ts plays random histories of the same.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiaryEntry, Plan, Profile } from "../types";
@@ -25,7 +25,19 @@ class Device {
   clock = 0;
   /** What a read answers instead of the file. */
   readFails = false;
+  /** Nothing can be written to its files, or to its localStorage. */
+  writeFails = false;
+  storageFails = false;
+  /** Holds up every read of store.json. */
+  slow: Promise<void> | null = null;
+  online = true;
+  /** The agreement to keep health data, and what waits for it. */
+  agreed = true;
+  given = () => {};
   writes = 0;
+  reads = 0;
+  lists = 0;
+  private handlers = new Map<string, ((e?: unknown) => void)[]>();
 
   constructor(private cloud: Cloud) {}
 
@@ -37,23 +49,36 @@ class Device {
     (globalThis as unknown as { window: unknown }).window = {
       localStorage: {
         getItem: (k: string) => map.get(k) ?? null,
-        setItem: (k: string, v: string) => void map.set(k, v),
+        setItem: (k: string, v: string) => {
+          if (this.storageFails) throw new Error("QuotaExceededError");
+          map.set(k, v);
+        },
         removeItem: (k: string) => void map.delete(k),
       },
+      addEventListener: (type: string, fn: () => void) =>
+        void this.handlers.set(type, [...(this.handlers.get(type) ?? []), fn]),
       __vfs: {
         read: async (p: string) => {
+          if (p === "store.json") {
+            this.reads++;
+            await this.slow;
+          }
           if (this.readFails) throw new Error("vfs.read timed out");
           const text = this.files.get(p);
           if (text === undefined) throw new Error(`Not a file: "${p}"`);
           return text;
         },
         write: async (p: string, text: string) => {
+          if (this.writeFails) throw new Error("vfs.write timed out");
           this.writes++;
           this.files.set(p, text);
           this.dirty.add(p);
         },
         exists: async (p: string) => this.files.has(p),
-        ls: async () => [...this.files.keys()],
+        ls: async () => {
+          this.lists++;
+          return [...this.files.keys()];
+        },
         mkdir: async () => {},
         rm: async (p: string) => {
           this.files.delete(p);
@@ -61,6 +86,11 @@ class Device {
         },
       },
     };
+    vi.stubGlobal("document", {
+      visibilityState: "visible",
+      addEventListener: (globalThis as unknown as { window: Window }).window.addEventListener,
+    });
+    vi.stubGlobal("navigator", { onLine: this.online });
     try {
       return await fn(this.repo);
     } finally {
@@ -69,8 +99,30 @@ class Device {
   }
 
   async open(): Promise<void> {
-    this.repo = new MockRepository();
+    this.handlers.clear();
+    this.repo = this.another();
     await this.on((r) => r.init());
+  }
+
+  /** The app in one more tab. */
+  another(): MockRepository {
+    return new MockRepository({ holds: async () => this.agreed, onGiven: (fn) => void (this.given = fn) });
+  }
+
+  /** Something the browser tells the app, and all it does about it. */
+  async hear(...types: string[]): Promise<void> {
+    await this.on(async () => {
+      for (const type of types) for (const fn of this.handlers.get(type) ?? []) fn({ key: LOCAL_KEY });
+      await new Promise((done) => setTimeout(done));
+    });
+  }
+
+  /** The app stays in front for a while. */
+  async stay(ms: number): Promise<void> {
+    for (let t = 0; t < ms; t += 15_000) {
+      later(15_000);
+      await this.hear("focus");
+    }
   }
 
   /** What ConjureOS does when this device is online. */
@@ -132,13 +184,14 @@ async function settle(): Promise<void> {
 /** Two devices that have both had the app for a while. */
 async function bothOpen(): Promise<void> {
   await phone.open();
-  later(10 * MIN);
+  await phone.stay(3 * MIN);
   await phone.on(log("Porridge"));
+  await phone.stay(MIN);
   await settle();
 }
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(START);
   cloud = new Map();
   phone = new Device(cloud);
@@ -146,6 +199,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   delete (globalThis as { window?: unknown }).window;
 });
 
@@ -175,6 +229,7 @@ describe("two devices on one account", () => {
     later(1000);
     await desk.open();
     desk.sync();
+    await desk.stay(MIN);
     expect(await names(desk)).toEqual(["Eggs", "Porridge", "Soup"]);
     expect([...desk.files.keys()]).toEqual(["store.json"]);
     await desk.open();
@@ -308,7 +363,6 @@ describe("two devices on one account", () => {
       await r.saveWorkoutSession(session);
       await r.markCheckoff("steps", DAY, true);
     });
-    later(3 * MIN);
     await settle();
     const all = (d: Device) =>
       d.on(async (r) => ({
@@ -362,7 +416,7 @@ describe("two devices on one account", () => {
       await r.saveWorkoutSession({ id: "s", date: DAY, completedAt: at } as never);
       await r.saveDayLog(DAY, { excludedWearableKeys: ["run"] });
     });
-    later(3 * MIN);
+    await phone.stay(3 * MIN);
     await settle();
     await phone.on(async (r) => {
       await Promise.all([r.clearDiary(), r.clearWater(), r.clearSymptoms(), r.clearWeights(), r.clearSleep(), r.clearWorkoutHistory()]);
@@ -449,28 +503,336 @@ describe("the account's copy cannot be read", () => {
     expect(await names(desk)).toEqual(["Porridge", "Soup"]);
   });
 
-  it("a first open before the account's files arrive does not replace them", async () => {
+  it("nor is a damaged one before its text is kept, and a clear takes that too", async () => {
+    await bothOpen();
+    desk.files.set("store.json", '{"v":3,"diary":[{"id":');
+    desk.writeFails = true;
+    await desk.on(log("Soup"));
+    expect(desk.files.get("store.json")).toBe('{"v":3,"diary":[{"id":');
+    desk.writeFails = false;
+    await desk.hear("focus");
+    expect(JSON.parse(desk.files.get("store.json")!).diary).toHaveLength(2);
+    const kept = () => [...desk.files].filter(([k]) => k.includes("damaged"));
+    expect(kept().map(([, text]) => text)).toEqual(['{"v":3,"diary":[{"id":']);
+    await settle();
+    expect(await names(phone)).toEqual(["Porridge", "Soup"]);
+    await desk.on((r) => r.clearWater());
+    expect(kept()).toEqual([]);
+  });
+});
+
+describe("the device's own copy cannot be read", () => {
+  it("one from a later version is left as it is, and the account's file is used", async () => {
+    await bothOpen();
+    const later4 = JSON.stringify({ v: 4, everything: "else" });
+    desk.storage.set(LOCAL_KEY, later4);
+    await desk.open();
+    await desk.on(log("Soup"));
+    expect(desk.storage.get(LOCAL_KEY)).toBe(later4);
+    await settle();
+    expect(await names(phone)).toEqual(["Porridge", "Soup"]);
+    // Also when another tab puts one there while this one is open.
+    phone.storage.set(LOCAL_KEY, later4);
+    await phone.on(log("Tea"));
+    expect(phone.storage.get(LOCAL_KEY)).toBe(later4);
+  });
+
+  it("damaged text is kept apart before a good copy takes its place, and is not lost if it cannot be", async () => {
+    await bothOpen();
+    desk.storage.set(LOCAL_KEY, "{half");
+    desk.storageFails = true;
+    await desk.open();
+    expect(desk.storage.get(LOCAL_KEY)).toBe("{half");
+    desk.storageFails = false;
+    await desk.open();
+    expect([...desk.storage.values()]).toContain("{half");
+    expect(JSON.parse(desk.storage.get(LOCAL_KEY)!).diary).toHaveLength(1);
+    expect(await names(desk)).toEqual(["Porridge"]);
+    await desk.on((r) => r.clearDiary());
+    expect([...desk.storage.values()]).not.toContain("{half");
+  });
+});
+
+describe("the account's file is not there", () => {
+  const beside = (d: { keys(): Iterable<string> }) => [...d.keys()].filter((k) => k !== "store.json");
+
+  it("what is logged is in the account at once, and replaces nothing on its way", async () => {
     await bothOpen();
     const laptop = new Device(cloud);
-    await laptop.open(); // nothing has been pulled yet
-    await laptop.on(log("Toast"));
-    expect(laptop.files.has("store.json")).toBe(false);
-    later(MIN);
-    laptop.sync();
-    await laptop.open();
-    laptop.sync();
-    expect(await names(laptop)).toEqual(["Porridge", "Toast"]);
-    await settle();
-    expect(await names(phone)).toEqual(["Porridge", "Toast"]);
+    const tablet = new Device(cloud);
+    // Both new, both before anything has been fetched; neither is opened again.
+    for (const [d, name] of [[laptop, "Toast"], [tablet, "Tea"]] as const) {
+      await d.open();
+      await d.on(log(name));
+      expect(d.files.has("store.json")).toBe(false);
+      d.sync();
+    }
+    expect(beside(cloud)).toHaveLength(2);
+    phone.sync();
+    await phone.stay(MIN);
+    expect(await names(phone)).toEqual(["Porridge", "Tea", "Toast"]);
+    phone.sync();
+    expect(beside(cloud)).toEqual([]);
+    await desk.stay(MIN);
+    desk.sync();
+    await desk.hear("focus");
+    expect(await names(desk)).toEqual(["Porridge", "Tea", "Toast"]);
   });
 
   it("a new account gets its file once it is clear nothing is coming", async () => {
     await phone.open();
     await phone.on(log("Eggs"));
+    await phone.stay(MIN);
     expect(phone.files.has("store.json")).toBe(false);
-    later(3 * MIN);
-    await phone.open();
+    await phone.stay(2 * MIN);
     expect(JSON.parse(phone.files.get("store.json")!).diary).toHaveLength(1);
+    expect(beside(phone.files)).toEqual([]);
+    // The next one opened there finds what one that was opened briefly left.
+    cloud.clear();
+    const first = new Device(cloud);
+    await first.open();
+    await first.on(log("Rice"));
+    first.sync();
+    const second = new Device(cloud);
+    second.sync();
+    await second.open();
+    expect(await names(second)).toEqual(["Rice"]);
+  });
+
+  it("does not make one while offline, away or just back, however long it was", async () => {
+    await bothOpen();
+    const laptop = new Device(cloud);
+    laptop.online = false;
+    await laptop.open();
+    await laptop.on(log("Toast"));
+    await laptop.stay(10 * MIN);
+    laptop.online = true;
+    await laptop.stay(MIN);
+    later(60 * MIN); // closed the lid
+    await laptop.stay(MIN);
+    expect(laptop.files.has("store.json")).toBe(false);
+    laptop.sync();
+    await laptop.stay(MIN);
+    laptop.sync();
+    expect(await names(laptop)).toEqual(["Porridge", "Toast"]);
+    expect(JSON.parse(cloud.get("store.json")!.text).diary).toHaveLength(2);
+  });
+
+  it("an app where nothing was logged leaves nothing beside it", async () => {
+    await phone.open();
+    await phone.stay(3 * MIN);
+    expect([...phone.files.keys()]).toEqual([]);
+  });
+
+  it("a browser that cannot store keeps it beside the file, and says so when that fails too", async () => {
+    phone.storageFails = true;
+    await phone.open();
+    await phone.on(log("Eggs"));
+    expect(beside(phone.files)).toHaveLength(1);
+    phone.writeFails = true;
+    await expect(phone.on(log("Soup"))).rejects.toThrow("failed to persist");
+    phone.writeFails = false;
+    await phone.stay(3 * MIN);
+    phone.sync();
+    desk.sync();
+    await desk.open();
+    expect(await names(desk)).toEqual(["Eggs", "Soup"]);
+  });
+});
+
+describe("the agreement to keep health data", () => {
+  it("without it nothing is sent or taken in, and once it is given again all of it comes together", async () => {
+    await bothOpen();
+    phone.writeFails = true;
+    await phone.on(log("Eggs"));
+    phone.writeFails = false;
+    phone.agreed = false; // withdrawn before it was sent
+    await desk.on(log("Soup"));
+    desk.sync();
+    phone.sync();
+    const before = [phone.files.get("store.json"), phone.storage.get(LOCAL_KEY)];
+    phone.reads = 0;
+    await phone.stay(3 * MIN);
+    expect(phone.reads).toBeLessThan(2);
+    await phone.open();
+    await phone.stay(MIN);
+    expect([phone.files.get("store.json"), phone.storage.get(LOCAL_KEY)]).toEqual(before);
+    expect(await names(phone)).toEqual(["Eggs", "Porridge"]);
+    phone.agreed = true;
+    await phone.on(async () => {
+      phone.given();
+      await new Promise((done) => setTimeout(done));
+    });
+    expect(await names(phone)).toEqual(["Eggs", "Porridge", "Soup"]);
+    phone.sync();
+    await settle();
+    expect(await names(desk)).toEqual(["Eggs", "Porridge", "Soup"]);
+  });
+
+  it("nothing is put beside a file that is not there, and nothing beside it is taken in", async () => {
+    phone.agreed = false;
+    await phone.open();
+    await phone.on(log("Eggs"));
+    await phone.stay(3 * MIN);
+    expect([...phone.files.keys()]).toEqual([]);
+    await desk.open();
+    await desk.on(log("Soup"));
+    desk.sync();
+    phone.sync();
+    await phone.stay(MIN);
+    expect(await names(phone)).toEqual(["Eggs"]);
+  });
+
+  it("a withdrawal while the file is being read stops what would follow", async () => {
+    await bothOpen();
+    await desk.on(log("Soup"));
+    desk.sync();
+    phone.sync();
+    let go = () => {};
+    phone.slow = new Promise((done) => (go = done));
+    phone.writes = 0;
+    await phone.on(async (r) => {
+      const logging = log("Eggs")(r);
+      phone.agreed = false;
+      go();
+      await logging;
+    });
+    expect(phone.writes).toBe(0);
+    expect(await names(phone)).toEqual(["Eggs", "Porridge"]);
+  });
+
+  it("what was deleted before it was withdrawn still leaves the account, and nothing else changes there", async () => {
+    await bothOpen();
+    await phone.on((r) => r.addWater({ date: DAY, ml: 100 }));
+    await settle();
+    phone.writeFails = true;
+    await phone.on((r) => r.clearDiary());
+    await phone.on((r) => r.addWater({ date: DAY, ml: 200 }));
+    phone.writeFails = false;
+    phone.agreed = false;
+    await desk.on((r) => r.addWater({ date: DAY, ml: 300 }));
+    desk.sync();
+    phone.sync();
+    await phone.open();
+    phone.sync();
+    const file = JSON.parse(cloud.get("store.json")!.text);
+    expect(file.diary).toEqual([]);
+    expect(file.water.map((w: { ml: number }) => w.ml)).toEqual([100, 300]);
+    phone.writes = 0;
+    await phone.stay(MIN);
+    expect(phone.writes).toBe(0);
+    later(MIN);
+    desk.sync();
+    await desk.hear("focus");
+    expect(await names(desk)).toEqual([]);
+  });
+});
+
+describe("whether what was deleted has left the account", () => {
+  it("only once the file was written, with the device online; and it is tried again", async () => {
+    await bothOpen();
+    const gone = () => phone.on((r) => r.deletionsReachedAccount());
+    await phone.on((r) => r.clearDiary());
+    expect(await gone()).toBe(true);
+    await phone.on((r) => r.clearWater());
+    phone.online = false;
+    expect(await gone()).toBe(false);
+    phone.online = true;
+    for (const how of ["readFails", "writeFails"] as const) {
+      await phone.on(log("Eggs"));
+      phone[how] = true;
+      await phone.on((r) => r.clearDiary());
+      expect(await gone()).toBe(false);
+      expect(JSON.parse(phone.files.get("store.json")!).diary).toHaveLength(1);
+      phone[how] = false;
+      await phone.stay(15_000);
+      expect(JSON.parse(phone.files.get("store.json")!).diary).toEqual([]);
+      expect(await gone()).toBe(true);
+    }
+    // Nor while the account's file may still be on its way.
+    const laptop = new Device(cloud);
+    await laptop.open();
+    await laptop.on((r) => r.clearDiary());
+    expect(await laptop.on((r) => r.deletionsReachedAccount())).toBe(false);
+    laptop.sync();
+    await laptop.stay(15_000);
+    expect(await laptop.on((r) => r.deletionsReachedAccount())).toBe(true);
+  });
+});
+
+describe("two tabs", () => {
+  it("one sends what another saved and could not send, as soon as it hears of it", async () => {
+    await bothOpen();
+    const other = desk.another();
+    desk.writeFails = true;
+    await desk.on(async () => {
+      window.addEventListener = () => {}; // closed before it hears anything more
+      await other.init();
+      await log("Eggs")(other);
+    });
+    desk.writeFails = false;
+    let arrived = 0;
+    const off = onStoreArrived(() => arrived++);
+    await desk.hear("storage");
+    off();
+    expect(arrived).toBe(1);
+    await desk.stay(15_000);
+    expect(JSON.parse(desk.files.get("store.json")!).diary).toHaveLength(2);
+  });
+
+  it("a change is made to what another tab saved, not over it", async () => {
+    await bothOpen();
+    const other = desk.another();
+    await desk.on(() => other.init());
+    const [e] = await desk.on((r) => r.listDiary(DAY));
+    await desk.on(() => other.updateDiaryEntry(e!.id, { meal: "dinner" }));
+    await desk.on((r) => r.updateDiaryEntry(e!.id, { quantity: 2 }));
+    expect((await desk.on((r) => r.listDiary(DAY)))[0]).toMatchObject({ meal: "dinner", quantity: 2 });
+  });
+});
+
+describe("looking", () => {
+  it("coming back to the front is one look, however the browser says it", async () => {
+    await bothOpen();
+    phone.reads = phone.lists = 0;
+    await phone.hear("focus", "visibilitychange", "pageshow");
+    expect([phone.reads, phone.lists]).toEqual([1, 1]);
+  });
+
+  it("a copy beside the file stays until the file has what it holds, and was sent", async () => {
+    await bothOpen();
+    const copy = "store.json.conflict." + (Date.now() + 1);
+    const text = JSON.stringify({ ...JSON.parse(phone.files.get("store.json")!), diary: [{ id: "x", date: DAY, loggedAt: new Date().toISOString(), meal: "lunch", quantity: 1, food: food("Eggs") }] });
+    phone.files.set(copy, text);
+    phone.writeFails = true;
+    await phone.stay(MIN);
+    expect(await names(phone)).toEqual(["Eggs", "Porridge"]);
+    expect(phone.files.has(copy)).toBe(true);
+    phone.writeFails = false;
+    await phone.hear("focus");
+    expect(phone.files.has(copy)).toBe(true);
+    await phone.stay(45_000);
+    expect(phone.files.has(copy)).toBe(false);
+  });
+
+  it("opens with what the device has when the file is slow, and shows the rest when it comes", async () => {
+    await bothOpen();
+    await phone.on(log("Eggs"));
+    phone.sync();
+    desk.sync();
+    let go = () => {};
+    desk.slow = new Promise((done) => (go = done));
+    await desk.open();
+    expect(await names(desk)).toEqual(["Porridge"]);
+    let arrived = 0;
+    const off = onStoreArrived(() => arrived++);
+    await desk.on(async () => {
+      go();
+      await new Promise((done) => setTimeout(done));
+    });
+    off();
+    expect(arrived).toBe(1);
+    expect(await names(desk)).toEqual(["Eggs", "Porridge"]);
   });
 });
 

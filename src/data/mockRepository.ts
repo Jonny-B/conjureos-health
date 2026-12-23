@@ -17,7 +17,13 @@
  *     and only when it holds something the file does not.
  *
  * A file that could not be read is not an empty account: it is left alone, the
- * change stays on the device, and the next look tries again.
+ * change stays on the device, and the next look tries again. One that is not
+ * there may still be on its way, so until it is clear that none is coming the
+ * store goes beside it, under a name that replaces nothing (`asidePath`).
+ *
+ * Nothing goes to or comes from the account without the agreement to keep health
+ * data, except what the person deleted: that is taken out of the file all the
+ * same.
  *
  * Behaviour is intended to match SupabaseRepository exactly — same method
  * contracts, same ordering guarantees — so swapping backends changes nothing
@@ -54,20 +60,28 @@ import {
   isEmptyStore,
   mergeStores,
   noteChanges,
+  removalsOf,
   sameStore,
   withNotes,
+  type ListKind,
   type SyncNotes,
 } from "./mergeStores";
 
 const STORE_PATH = "store.json";
 /** What ConjureOS keeps when two devices changed the file: the losing copy, as
  *  `store.json.conflict.<ms>` (`.conflict-<ms>` from older phones). */
-const CONFLICT_COPY = /^store\.json\.conflict[.-](\d+)$/;
+const CONFLICT_COPY = /^store\.json(?:\.conflict[.-]\d+)*\.conflict[.-](\d+)$/;
+/** Where a damaged store.json is kept before a good one takes its place. */
+const DAMAGED_COPY = /^store\.json\.damaged\.\d+$/;
 /** This device's own copy. App origins partition it per app already,
  *  but the name is explicit for clarity when inspecting devtools storage. It
  *  keeps the app's old name on purpose: every user's saved data sits under
  *  it, so renaming it would make that data vanish. */
 const LOCAL_KEY = "conjure-fitness:store:v2";
+/** Text found there that is damaged. */
+const LOCAL_DAMAGED_KEY = `${LOCAL_KEY}:damaged`;
+/** The number this device keeps its store under beside the account's file. */
+const LOCAL_ASIDE_KEY = `${LOCAL_KEY}:aside`;
 
 /** v1: profile/goals/diary/weights only. Retained for the migration path. */
 interface StoreShapeV1 {
@@ -111,16 +125,27 @@ export interface StoreShape {
   sync?: SyncNotes;
 }
 
-/** How long a first run waits before it creates a store.json that is not there.
- *  The account's own may still be on its way, and ConjureOS would let a new one
- *  replace it. Until then what is logged is on the device. */
+/** How long store.json must have been missing, watched and online, before one is
+ *  created. The account's own may still be on its way, and ConjureOS would let a
+ *  new one replace it. */
 const FIRST_FILE_AFTER_MS = 2 * 60_000;
+/** A copy beside the file goes only once the file has had it for this long:
+ *  ConjureOS deletes at once and sends a changed file a little later. */
+const COPY_KEPT_MS = 30_000;
 /** Opening does not wait longer than this for the file when the device has a
  *  copy of its own to show. */
 const OPEN_WAIT_MS = 1500;
 /** How often an open app looks whether the file changed. Nothing tells an app
  *  that a sync brought a new one. */
 const LOOK_EVERY_MS = 15_000;
+
+/** The agreement to keep health data (features/healthConsent.ts). */
+export interface StoreAgreement {
+  /** Whether it is in force now. */
+  holds: () => Promise<boolean>;
+  /** Hear when the person agrees. */
+  onGiven: (fn: () => void) => void;
+}
 
 const listeners = new Set<() => void>();
 
@@ -160,11 +185,11 @@ function readLocal(): string | null {
  *  error or disabled storage must never THROW into a caller mid-save (see
  *  mutate(), which decides success from this and the file's), but the failure
  *  can no longer be silently swallowed. */
-function writeLocal(text: string): boolean {
+function writeLocal(text: string, key = LOCAL_KEY): boolean {
   const ls = localStore();
   if (!ls) return false;
   try {
-    ls.setItem(LOCAL_KEY, text);
+    ls.setItem(key, text);
     return true;
   } catch {
     return false; // quota / disabled — store.json is the fallback
@@ -186,14 +211,37 @@ async function readFile(): Promise<{ text: string } | "missing" | "failed"> {
   }
 }
 
-/** Changes whenever the file does; null when the host cannot say. */
-async function fileMark(): Promise<string | null> {
+/** When the file changed and how long it is; null when the host cannot say. */
+async function fileStat(): Promise<{ size: number; modifiedAt: string } | null> {
   try {
-    const stat = await window.__vfs?.stat?.(STORE_PATH);
-    return stat ? `${stat.modifiedAt}:${stat.size}` : null;
+    return (await window.__vfs?.stat?.(STORE_PATH)) ?? null;
   } catch {
     return null;
   }
+}
+
+/** What is beside the file. Nothing when the folder could not be listed. */
+const listFiles = (): Promise<string[]> => vfs.ls("").catch(() => []);
+
+const hasHost = (): boolean => typeof window !== "undefined" && isVfsAvailable();
+
+const isOnline = (): boolean => globalThis.navigator?.onLine !== false;
+
+/** Where this device keeps its store while the account has no file: named like a
+ *  copy that lost, so every device takes it in and removes it, and by a number no
+ *  other device has, so it replaces nothing. */
+let aside = "";
+function asidePath(): string {
+  try {
+    aside ||= localStore()?.getItem(LOCAL_ASIDE_KEY) ?? "";
+  } catch {
+    /* a new one, for as long as this page is open */
+  }
+  if (!aside) {
+    aside = `${Date.now()}${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`;
+    writeLocal(aside, LOCAL_ASIDE_KEY);
+  }
+  return `${STORE_PATH}.conflict.${aside}`;
 }
 
 const EMPTY: StoreShape = {
@@ -274,8 +322,17 @@ function migrate(loaded: unknown): StoreShape {
   return structuredClone(EMPTY);
 }
 
-/** A saved copy, or null for text this version cannot read: not JSON, or a
- *  version from the future. Never written over. */
+/** Whether a later version of the app wrote it. That one is never written over. */
+function isFromLater(text: string): boolean {
+  try {
+    return (JSON.parse(text) as { v?: number } | null)!.v! > 3;
+  } catch {
+    return false;
+  }
+}
+
+/** A saved copy, or null for text this version cannot read: damaged, or from a
+ *  later version. */
 function parseStore(text: string): StoreShape | null {
   try {
     const doc = JSON.parse(text) as { v?: unknown } | null;
@@ -284,6 +341,13 @@ function parseStore(text: string): StoreShape | null {
     return null;
   }
 }
+
+/** Where a save ended up besides this device: in the account's file, beside it
+ *  while there is none, or in neither. */
+type Kept = "file" | "aside" | false;
+
+/** When a copy was made, from its name. One put aside says so in more digits. */
+const madeAt = (copy: string): number => Number(CONFLICT_COPY.exec(copy)![1]);
 
 /** The row that matches, replaced in its list by a copy that may be edited. */
 function editable<T>(rows: T[], match: (row: T) => boolean): T | undefined {
@@ -309,20 +373,37 @@ export class MockRepository implements Repository {
   private text = "";
   /** Whether localStorage has it. */
   private savedHere = false;
+  /** localStorage holds what this version cannot read, so nothing is put there. */
+  private localTaken = false;
   /** The account's file as last read or written: all of it is in `store`. */
   private seen: string | null = null;
-  private mark: string | null = null;
+  /** What was beside the file at the last look, and the state of the file. */
+  private mark = "";
   /** Whether `store` holds something the file may not. */
   private unsent = true;
+  /** Whether something was deleted that may still be in the file. */
+  private removals = true;
+  /** Nothing is exchanged: there was no agreement at the last look. */
+  private held = false;
+  /** `store` as last written beside the file. */
+  private aside = "";
+  /** How long the file has been missing, watched without a gap. */
+  private missing: { from: number; last: number } | null = null;
+  /** When this page last wrote the file, or opened. */
+  private wroteAt = Date.now();
+  /** Copies beside the file that are not for this version, or cannot be removed. */
+  private passed = new Set<string>();
   private running: Promise<unknown> = Promise.resolve();
-  private queued: Promise<boolean> | null = null;
+  private queued: Promise<Kept> | null = null;
+  private looking: Promise<void> | null = null;
+
+  constructor(private readonly agreement: StoreAgreement = { holds: async () => true, onGiven: () => {} }) {}
 
   async init(): Promise<void> {
-    const text = readLocal();
-    const local = text ? parseStore(text) : null;
+    const local = this.readHere();
     if (local) {
-      this.store = withNotes(local);
-      this.text = text!;
+      this.store = withNotes(local.store);
+      this.text = local.text;
       this.savedHere = true;
     }
     if (!this.store.sync!.since) {
@@ -337,7 +418,19 @@ export class MockRepository implements Repository {
   /** Save `store` on this device. */
   private keep(text = JSON.stringify(this.store)): void {
     this.text = text;
-    this.savedHere = writeLocal(text);
+    this.savedHere = !this.localTaken && writeLocal(text);
+  }
+
+  /** What this device holds, unless it is what `text` is. Text this version
+   *  cannot read is not written over: damaged text is moved to a place of its
+   *  own first, and a later version's stays where it is. */
+  private readHere(): { text: string; store: StoreShape } | null {
+    const text = readLocal();
+    if (!text || text === this.text) return null;
+    const store = parseStore(text);
+    if (store) return { text, store };
+    this.localTaken = isFromLater(text) || !writeLocal(text, LOCAL_DAMAGED_KEY);
+    return null;
   }
 
   /** Take in another copy. Returns whether it held anything new. */
@@ -350,12 +443,13 @@ export class MockRepository implements Repository {
   }
 
   /** Two tabs share one localStorage document with no coordination, so what
-   *  another tab saved is taken in before this one changes anything. */
+   *  another tab saved is taken in before this one changes anything. It may not
+   *  have reached the file from there. */
   private takeInLocal(): boolean {
-    const text = readLocal();
-    if (!text || text === this.text) return false;
-    const other = parseStore(text);
-    return other !== null && this.takeIn(other);
+    const other = this.readHere();
+    if (!other || !this.takeIn(other.store)) return false;
+    this.unsent = this.removals = true;
+    return true;
   }
 
   /**
@@ -366,7 +460,7 @@ export class MockRepository implements Repository {
    * on purpose goes through clearRows, or other devices bring it back.
    *
    * It throws only when the change landed nowhere: not in localStorage and not
-   * in the file. Silently resolving that was a bug, since callers reasonably
+   * in a file. Silently resolving that was a bug, since callers reasonably
    * treat resolution as "this is saved".
    */
   private async mutate<T>(fn: (s: StoreShape, now: number) => T): Promise<T> {
@@ -377,21 +471,47 @@ export class MockRepository implements Repository {
     noteChanges(this.store, draft, changeTime(this.store, now));
     draft.updatedAt = new Date(now).toISOString();
     this.store = draft;
-    this.unsent = true;
+    this.unsent = this.removals = true;
     this.keep();
     const landed = this.savedHere;
-    const sent = await this.syncFile();
+    const kept = await this.syncFile();
     // No window at all is a test without a browser, where neither can work and
     // nothing is meant to last.
-    if (!landed && !sent && typeof window !== "undefined") {
+    if (!landed && !kept && typeof window !== "undefined") {
       throw new Error("MockRepository: failed to persist — both localStorage and store.json failed.");
     }
     return result;
   }
 
+  /** Empty these lists for good, damaged copies of the store included: what is
+   *  in those cannot be told apart. */
+  private async clear(...kinds: ListKind[]): Promise<void> {
+    await this.mutate((s, now) => clearRows(s, now, ...kinds));
+    try {
+      localStore()?.removeItem(LOCAL_DAMAGED_KEY);
+    } catch {
+      /* no storage, so nothing is in it */
+    }
+    for (const name of await listFiles()) if (DAMAGED_COPY.test(name)) await vfs.rm(name);
+  }
+
+  async refresh(): Promise<void> {
+    await this.syncFile();
+  }
+
+  async deletionsReachedAccount(): Promise<boolean> {
+    if (this.removals) await this.syncFile();
+    return !this.removals && isOnline();
+  }
+
+  /** Without a host there is no account to exchange with, only a stand-in. */
+  private async mayExchange(): Promise<boolean> {
+    return !hasHost() || this.agreement.holds();
+  }
+
   /** Exchange with the account's file, one at a time. A call made while one
-   *  waits its turn shares it. Returns whether the file has all we have. */
-  private syncFile(): Promise<boolean> {
+   *  waits its turn shares it. */
+  private syncFile(): Promise<Kept> {
     if (this.queued) return this.queued;
     const next = this.running.then(() => {
       this.queued = null;
@@ -402,25 +522,49 @@ export class MockRepository implements Repository {
     return next;
   }
 
-  private async exchange(): Promise<boolean> {
+  private async exchange(): Promise<Kept> {
     const file = await readFile();
-    // Everything from here to the write replaces localStorage.
-    if (this.takeInLocal()) {
-      this.unsent = true;
-      tellArrived();
+    let theirs: StoreShape | null = null;
+    let damaged = false;
+    if (typeof file !== "string" && file.text !== this.text && file.text !== this.seen) {
+      theirs = parseStore(file.text);
+      damaged = !theirs;
+      if (file.text && damaged) {
+        if (isFromLater(file.text) || isEmptyStore(this.store)) return false;
+        try {
+          await vfs.write(`${STORE_PATH}.damaged.${Date.now()}`, file.text);
+        } catch {
+          return false;
+        }
+      }
     }
+    this.held = !(await this.mayExchange());
+    // Everything from here to the write replaces localStorage.
+    if (this.takeInLocal()) tellArrived();
+    if (file !== "missing") this.missing = null;
     if (file === "failed") return false;
-    if (file === "missing" || file.text === "") {
-      if (isEmptyStore(this.store)) return true;
-      const age = Date.now() - Date.parse(this.store.sync!.since!);
-      if (file === "missing" && this.savedHere && age < FIRST_FILE_AFTER_MS) return false;
+    if (this.held) {
+      if (theirs) await this.takeOut(theirs);
+      return false;
+    }
+    if (file === "missing") {
+      const noneComing = this.noneComing();
+      if (isEmptyStore(this.store)) {
+        this.removals = false;
+        return "file";
+      }
       this.unsent = true;
+      // Beside it first in any case: another device may create the file at the
+      // same moment, and one of the two is replaced.
+      if (!this.text) this.keep();
+      if (hasHost() && !(noneComing && this.aside === this.text)) return this.putAside();
     } else if (file.text === this.text) {
       this.seen = file.text;
       this.unsent = false;
+    } else if (damaged) {
+      this.unsent = true;
     } else if (file.text !== this.seen) {
-      const theirs = parseStore(file.text);
-      if (!theirs) return false;
+      theirs ??= parseStore(file.text)!;
       const news = this.takeIn(theirs);
       this.seen = file.text;
       this.unsent = !sameStore(this.store, theirs);
@@ -428,46 +572,116 @@ export class MockRepository implements Repository {
       if (!this.unsent) this.keep(file.text);
       if (news) tellArrived();
     }
-    if (!this.unsent) return true;
+    if (!this.unsent) {
+      this.removals = false;
+      return "file";
+    }
     this.store = forgetOldDeletions(this.store, Date.now());
     this.keep();
     const text = this.text;
-    this.unsent = false;
+    this.unsent = this.removals = false;
+    this.wroteAt = Date.now();
     try {
       await vfs.write(STORE_PATH, text);
       this.seen = text;
-      return true;
+      return "file";
     } catch {
-      this.unsent = true;
+      this.unsent = this.removals = true;
       return false;
     }
   }
 
-  /** Look for what other devices left: the file, and copies of it that lost to
-   *  another device's save. Those go once the file holds what they did. Ones
-   *  from before the merge are left alone, since what was deleted since then
-   *  was not noted. */
-  private async look(): Promise<void> {
-    const since = Date.parse(this.store.sync!.since!);
-    const names = (await vfs.ls("").catch(() => [])).filter((n) => Number(CONFLICT_COPY.exec(n)?.[1]) >= since);
+  /** Whether the account has no file, as far as can be told: it has been missing
+   *  for long enough, with this page looking and online all the while. */
+  private noneComing(): boolean {
+    const now = Date.now();
+    const was = this.missing;
+    const watched = was && now >= was.last && now - was.last < 3 * LOOK_EVERY_MS;
+    this.missing = isOnline() ? { from: watched ? was.from : now, last: now } : null;
+    return this.missing !== null && now - this.missing.from >= FIRST_FILE_AFTER_MS;
+  }
+
+  /** Write the store beside the file that is not there (see `asidePath`). */
+  private async putAside(): Promise<Kept> {
+    const text = this.text;
+    if (text === this.aside) return "aside";
+    try {
+      await vfs.write(asidePath(), text);
+      this.aside = text;
+      return "aside";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Without the agreement: take out of the file what the person deleted. */
+  private async takeOut(theirs: StoreShape): Promise<void> {
+    const left = mergeStores(theirs, removalsOf(this.store));
+    try {
+      if (!sameStore(left, theirs)) await vfs.write(STORE_PATH, JSON.stringify(left));
+      this.removals = false;
+    } catch {
+      /* the next look tries again */
+    }
+  }
+
+  /** Look for what other devices left: the file, and copies beside it (one that
+   *  lost to another device's save, or was put there before there was a file).
+   *  Those go once the file holds what they did. */
+  private look(): Promise<void> {
+    this.looking ??= this.lookNow().finally(() => {
+      this.looking = null;
+    });
+    return this.looking;
+  }
+
+  private async lookNow(): Promise<void> {
+    this.held = !(await this.mayExchange());
+    if (this.held && !this.removals) return;
+    const { mark, copies } = await this.sight();
+    this.mark = mark;
     const taken: string[] = [];
-    for (const name of names) {
-      const text = await vfs.read(name).catch(() => "");
-      const copy = text ? parseStore(text) : null;
-      if (!copy) continue;
+    for (const name of this.held ? [] : copies) {
+      const text = await vfs.read(name).catch(() => null);
+      if (text === null) continue;
+      const copy = parseStore(text);
+      // One from before the merge is left alone, unless it is newer than that:
+      // what was deleted since then was not noted.
+      if (!copy || (!copy.sync && madeAt(name) < Date.parse(this.store.sync!.since!))) {
+        this.passed.add(name);
+        continue;
+      }
+      if (!(await this.mayExchange())) break;
       taken.push(name);
       if (this.takeIn(copy)) {
-        this.unsent = true;
+        this.unsent = this.removals = true;
         tellArrived();
       }
     }
-    this.mark = await fileMark();
-    if (!(await this.syncFile())) return;
-    for (const name of taken) await vfs.rm(name).catch(() => undefined);
+    if ((await this.syncFile()) !== "file" || !taken.length || !(await this.isSettled())) return;
+    for (const name of taken) await vfs.rm(name).catch(() => this.passed.add(name));
+  }
+
+  /** The state of the file, and the copies beside it that may hold something. */
+  private async sight(): Promise<{ mark: string; copies: string[] }> {
+    const [stat, names] = [await fileStat(), await listFiles()];
+    // Older by more than clocks differ: from before the merge, not worth reading.
+    const oldest = Date.parse(this.store.sync!.since!) - 24 * 60 * 60_000;
+    const copies = names.filter((n) => CONFLICT_COPY.test(n) && madeAt(n) >= oldest && !this.passed.has(n));
+    return { mark: [stat ? `${stat.modifiedAt}:${stat.size}` : "", ...copies].join("|"), copies };
+  }
+
+  /** Whether the file has been as it is for long enough to have been sent. */
+  private async isSettled(): Promise<boolean> {
+    const at = Date.parse((await fileStat())?.modifiedAt ?? "");
+    return isOnline() && Date.now() - (Number.isNaN(at) ? this.wroteAt : at) >= COPY_KEPT_MS;
   }
 
   /** Keep up with other tabs and other devices while the app is open. */
   private watch(): void {
+    this.agreement.onGiven(() => {
+      if (this.held) void this.look();
+    });
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
     window.addEventListener("storage", (e: StorageEvent) => {
       if (e.key === LOCAL_KEY && this.takeInLocal()) tellArrived();
@@ -486,12 +700,14 @@ export class MockRepository implements Repository {
     }, LOOK_EVERY_MS);
   }
 
-  /** Look again if the file changed, or if something here is still to be sent. */
+  /** Look again if something changed or a copy can go; else send what is still
+   *  to be sent. */
   private async glance(): Promise<void> {
-    const mark = await fileMark();
-    if (!this.unsent && mark !== null && mark === this.mark) return;
-    this.mark = mark;
-    await this.syncFile();
+    if (this.held) return this.look();
+    const { mark, copies } = await this.sight();
+    if (mark !== this.mark || (copies.length > 0 && !this.unsent && (await this.isSettled()))) return this.look();
+    // A host that cannot say whether the file changed: read it.
+    if (this.unsent || mark.startsWith("|") || mark === "") await this.syncFile();
   }
 
   async getProfile(): Promise<Profile | null> {
@@ -589,27 +805,27 @@ export class MockRepository implements Repository {
   }
 
   async clearDiary(): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, "diary"));
+    await this.clear("diary");
   }
 
   async clearWeights(): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, "weights"));
+    await this.clear("weights");
   }
 
   async clearWorkoutHistory(): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, "workoutSessions", "dayLogs"));
+    await this.clear("workoutSessions", "dayLogs");
   }
 
   async clearSleep(): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, "sleep"));
+    await this.clear("sleep");
   }
 
   async clearWater(): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, "water"));
+    await this.clear("water");
   }
 
   async clearSymptoms(): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, "symptoms"));
+    await this.clear("symptoms");
   }
 
   // ── Sleep, water & symptoms ────────────────────────────────────────

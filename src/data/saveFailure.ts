@@ -4,6 +4,8 @@
  * app shell listens for {@link SAVE_FAILED_EVENT} and shows the message.
  */
 
+import type { Plan } from "../types";
+
 export const SAVE_FAILED_EVENT = "conjure-health:save-failed";
 
 export interface SaveFailedDetail {
@@ -20,11 +22,20 @@ export function reportSaveFailure(what: string, err: unknown): void {
     // eslint-disable-next-line no-console
     console.warn(`[conjure-health] save failed: ${what}`, err);
   }
+  tellNotSaved(saveFailedMessage(what));
+}
+
+/** An edit was made to a plan that is not the one any more: `now` is the plan
+ *  in its place, if there is one. */
+export function tellPlanGone(now: Plan | null): void {
+  const what = now ? "A new plan took the place of this one" : "This plan was ended";
+  tellNotSaved(`${what} on another device while you were editing it. Your changes to it were not saved.`);
+}
+
+function tellNotSaved(message: string): void {
   const target = (globalThis as { window?: Window }).window;
   if (!target || typeof target.dispatchEvent !== "function" || typeof CustomEvent === "undefined") return;
-  target.dispatchEvent(
-    new CustomEvent<SaveFailedDetail>(SAVE_FAILED_EVENT, { detail: { message: saveFailedMessage(what) } }),
-  );
+  target.dispatchEvent(new CustomEvent<SaveFailedDetail>(SAVE_FAILED_EVENT, { detail: { message } }));
 }
 
 /** Await a write; on failure report it and resolve anyway, so the caller's flow goes on. */

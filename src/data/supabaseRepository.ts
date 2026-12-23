@@ -25,6 +25,7 @@ import type {
 } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import { getAccessToken } from "../bridge/host";
+import { storeAgreement } from "../features/healthConsent";
 import type {
   DayLogPatch,
   NewDiaryEntry,
@@ -99,7 +100,7 @@ export class SupabaseRepository implements Repository {
   private localStore(): Promise<Repository> {
     if (!this.local) {
       this.local = import("./mockRepository").then(async ({ MockRepository }) => {
-        const repo = new MockRepository();
+        const repo = new MockRepository(storeAgreement);
         await repo.init();
         return repo;
       });
@@ -239,6 +240,12 @@ export class SupabaseRepository implements Repository {
   // No server tables for these, so they use the same on-device store as
   // workout sessions (see localStore).
 
+  async refresh(): Promise<void> {
+    await (await this.localStore()).refresh();
+  }
+  async deletionsReachedAccount(): Promise<boolean> {
+    return (await this.localStore()).deletionsReachedAccount();
+  }
   async clearSleep(): Promise<void> {
     await (await this.localStore()).clearSleep();
   }
