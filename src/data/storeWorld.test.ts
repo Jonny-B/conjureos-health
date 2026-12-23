@@ -391,8 +391,8 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
       dev.gone = true;
       for (const t of [...dev.tabs]) dev.close(t);
     }
-    // ── what someone does in the app: not behind the agreement screen ──
-    if (!tab || !dev.visible || !dev.agreed()) continue;
+    // ── what someone does in the app: behind the agreement screen, only clears ──
+    if (!tab || !dev.visible || (!dev.agreed() && act !== "clear" && act !== "endPlan")) continue;
     const { repo } = tab;
     dev.acted = { tab, at: world.now };
     const s = storeOf(tab);
@@ -427,8 +427,15 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
         note(`${list} ${entry.id}`, null);
         save(list === "water" ? repo.removeWater(entry.id) : repo.removeSleep(entry.id));
       } else if (act === "clear") {
+        const had = s[list].map((r) => r.id);
         note(`${list} *`, null, s[list].map((r) => `${r.id} ${(r as { ml?: number }).ml ?? (r as { quality?: number }).quality}`));
-        save(list === "water" ? repo.clearWater() : repo.clearSleep());
+        const cleared = list === "water" ? repo.clearWater() : repo.clearSleep();
+        save(cleared);
+        // "Cleared" is only said once the account's file is without them.
+        void cleared.then(() => repo.deletionsReachedAccount()).then((reached) => {
+          const file = dev.files.get("store.json")?.text;
+          if (reached && file && had.some((id) => file.includes(`"id":"${id}"`))) problems.push(`${dev.name} said ${list} was gone from the account`);
+        });
       } else if (act === "weight") {
         const date = `2026-11-1${v % 4}`;
         note(`weights ${date}`);
@@ -586,7 +593,7 @@ const ROWS: Record<string, Row> = {
   plans: { more: { plan: 6, endPlan: 3, workout: 16, planEdit: 5, log: 5 } },
   "the safety answers on a plan": { more: { plan: 4, told: 16, planEdit: 16, offline: 8, answers: 0, log: 0, edit: 0, remove: 0 } },
   "the facts of a day": { more: { tick: 20, override: 20, log: 5 } },
-  "the agreement withdrawn and given again": { more: { withdraw: 8, agree: 14 } },
+  "the agreement withdrawn and given again": { flaky: true, more: { withdraw: 8, agree: 10, clear: 16, flaky: 8 } },
   "units, body numbers and safety answers, on a new device before its files": { joins: true, more: { units: 10, body: 8, answers: 8, log: 5 } },
 };
 
