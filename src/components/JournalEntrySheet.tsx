@@ -24,6 +24,8 @@ import type { Profile } from "../types";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { NumberField } from "./NumberField";
 import { CloseIcon } from "./icons";
+import { ENTRY_GONE } from "../features/diary";
+import { useDialog } from "../hooks/useDialog";
 
 type Units = Profile["units"];
 
@@ -90,6 +92,7 @@ export function JournalEntrySheet({
   useScrollLock();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [gone, setGone] = useState(false);
 
   // Food
   const [qty, setQty] = useState<number | undefined>(event.rawValue ?? 1);
@@ -122,6 +125,16 @@ export function JournalEntrySheet({
     setBusy(true);
     try {
       const repo = await getRepository();
+      const stored =
+        event.kind === "food"
+          ? await repo.getDiaryEntry(event.id)
+          : (await (event.kind === "water" ? repo.listWaterRange("", "9999") : repo.listSymptomsRange("", "9999"))).some(
+              (e) => e.id === event.id,
+            );
+      if (!stored) {
+        setGone(true);
+        return;
+      }
       if (event.kind === "food") {
         await repo.updateDiaryEntry(event.id, {
           ...(qtyEdited && qty && qty > 0 ? { quantity: storedQuantity(qty) } : {}),
@@ -185,12 +198,14 @@ export function JournalEntrySheet({
     (event.kind === "water" && !!amount && amount > 0) ||
     (event.kind === "symptom" && label.trim().length > 0);
 
+  const { layer, dialog, close } = useDialog(TITLES[event.kind], onClose, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label={TITLES[event.kind]} onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>{TITLES[event.kind]}</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={18} />
           </button>
         </div>
@@ -288,6 +303,11 @@ export function JournalEntrySheet({
               {event.editable
                 ? "Removing this deletes the session and takes its calories back out of that day."
                 : "This came from your watch, so it can't be deleted here — hide it from the day on the Exercise screen."}
+            </div>
+          )}
+          {gone && (
+            <div className="notice notice-error" role="alert">
+              {ENTRY_GONE}
             </div>
           )}
         </div>

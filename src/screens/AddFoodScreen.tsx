@@ -58,6 +58,7 @@ import {
   TrashIcon,
 } from "../components/icons";
 import { shorten } from "../features/shorten";
+import { useDialog } from "../hooks/useDialog";
 
 /** The three logging surfaces, each reached directly from a meal's buttons. */
 export type AddMode = "search" | "scan" | "ai";
@@ -1030,9 +1031,11 @@ function MealItemEditor({
     });
   };
 
+  const { layer, dialog } = useDialog("Edit item", onCancel);
+
   return (
-    <div className="sheet-backdrop" onClick={onCancel}>
-      <div className="sheet entry-edit" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet entry-edit" {...dialog}>
         <header className="sheet-head">
           <h2>Edit item</h2>
           <button className="link-btn" onClick={onCancel}>

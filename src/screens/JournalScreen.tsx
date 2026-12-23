@@ -31,6 +31,7 @@ import {
 } from "../features/aiConsent";
 import { JournalEntrySheet } from "../components/JournalEntrySheet";
 import { ChevronLeft, ChevronRight, DiamondIcon } from "../components/icons";
+import { useDialog } from "../hooks/useDialog";
 
 type Units = Profile["units"];
 
@@ -360,8 +361,10 @@ function PrintSheet({
 
   const filled = (days ?? []).filter((d) => !isEmptyDay(d));
 
+  const { dialog } = useDialog("Print your journal", onClose);
+
   return (
-    <div className="print-overlay">
+    <div className="print-overlay" {...dialog}>
       <div className="print-controls no-print">
         <label className="field">
           <span>From</span>

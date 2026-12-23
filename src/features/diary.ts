@@ -102,3 +102,6 @@ export function pctOf(consumed: number, goal: number): number {
   if (goal <= 0) return 0;
   return Math.max(0, Math.min(999, Math.round((consumed / goal) * 100)));
 }
+
+/** Said in an editor whose entry went while it was open: a save would do nothing. */
+export const ENTRY_GONE = "This entry was deleted while you had it open, so your changes were not saved.";

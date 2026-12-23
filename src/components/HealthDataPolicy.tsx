@@ -24,6 +24,7 @@
  */
 
 import { AI_FEATURES, DISCLOSURE_SENDS, DISCLOSURE_WITHHOLDS } from "../features/aiConsent";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * Last material revision. Shown so a reader can tell what they agreed to.
@@ -56,9 +57,10 @@ import { AI_FEATURES, DISCLOSURE_SENDS, DISCLOSURE_WITHHOLDS } from "../features
 export const POLICY_UPDATED = "2026-12-23";
 
 export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
+  const { layer, dialog } = useDialog("Consumer Health Data Privacy", onClose);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet policy" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet policy" {...dialog}>
         <header className="sheet-head">
           <h2>Consumer Health Data Privacy</h2>
         </header>

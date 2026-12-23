@@ -23,6 +23,7 @@ import {
 } from "../features/sleep";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { AlertTriangle, CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 const QUALITY = [1, 2, 3, 4, 5];
 
@@ -86,12 +87,14 @@ export function SleepSheet({
     }
   };
 
+  const { layer, dialog, close } = useDialog("Record sleep", onClose, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Record sleep" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>Sleep</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={18} />
           </button>
         </div>

@@ -28,6 +28,7 @@ vi.mock("../data/repository", () => ({
   getRepository: async () => ({
     listDiary: async () => diary,
     addDiaryEntry: async (e: DiaryEntry) => void diary.push(e),
+    getDiaryEntry: async (id: string) => diary.find((e) => e.id === id) ?? null,
     updateDiaryEntry: async (id: string, patch: Partial<DiaryEntry>) => {
       diary = diary.map((e) => (e.id === id ? { ...e, ...patch } : e));
     },
@@ -199,6 +200,7 @@ describe("Edit item (H25)", () => {
     );
     await tap("Edit");
     await tap("Save");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(diary[0]).toEqual(entry);
   });
 });

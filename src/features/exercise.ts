@@ -278,12 +278,14 @@ export async function removeSession(id: string): Promise<void> {
   await persist("that change to your workouts", repo.removeWorkoutSession(id));
 }
 
-/** Edit an exercise entry's burned calories (anything but a wearable workout). */
-export async function setSessionKcal(id: string, kcal: number): Promise<void> {
+/** Edit an exercise entry's burned calories (anything but a wearable workout).
+ *  False when the entry is gone, so nothing was changed. */
+export async function setSessionKcal(id: string, kcal: number): Promise<boolean> {
   const repo = await getRepository();
-  const s = (await repo.listWorkoutSessions().catch(() => [])).find((x) => x.id === id);
-  if (!s) return;
+  const s = (await repo.listWorkoutSessions()).find((x) => x.id === id);
+  if (!s) return false;
   await persist("this workout", repo.saveWorkoutSession({ ...s, caloriesBurned: Math.max(0, Math.round(kcal)) }));
+  return true;
 }
 
 /** Remove a wearable or linked workout from this day's total (reversible). */

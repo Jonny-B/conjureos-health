@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { formatDay, todayISO } from "../features/diary";
+import { ENTRY_GONE, formatDay, todayISO } from "../features/diary";
 import { fmtDuration } from "../features/units";
 import {
   listCompletedWorkouts,
@@ -14,6 +14,8 @@ import {
 } from "../features/exercise";
 import { NumberField } from "../components/NumberField";
 import { CloseIcon, TrashIcon } from "../components/icons";
+import { reportSaveFailure } from "../data/saveFailure";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * The exercise behind the calorie ring's Exercise row: one day's exercise from
@@ -240,12 +242,14 @@ function AddExerciseModal({
     }
   };
 
+  const { layer, dialog, close } = useDialog("Add exercise", onClose, busy);
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet compact" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet compact" {...dialog}>
         <header className="sheet-head">
           <h2>Add exercise</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={20} />
           </button>
         </header>
@@ -279,7 +283,7 @@ function AddExerciseModal({
           {error && <div className="notice notice-error" role="alert">{error}</div>}
         </div>
         <footer className="sheet-foot">
-          <button className="btn" disabled={busy} onClick={onClose}>
+          <button className="btn" disabled={busy} onClick={close}>
             Cancel
           </button>
           <button className="btn primary" disabled={busy} onClick={() => void save()}>
@@ -309,14 +313,20 @@ function CompletedEditModal({
 }) {
   const [kcal, setKcal] = useState<number | undefined>(item.kcal);
   const [busy, setBusy] = useState(false);
+  const [gone, setGone] = useState(false);
 
   const save = async () => {
     setBusy(true);
     try {
       const v = Math.max(0, Math.round(kcal ?? 0));
-      if (item.source === "app") await setSessionKcal(item.key, v);
-      else await setWearableKcal(date, item.key, v);
+      if (item.source !== "app") await setWearableKcal(date, item.key, v);
+      else if (!(await setSessionKcal(item.key, v))) {
+        setGone(true);
+        return;
+      }
       onDone();
+    } catch (err) {
+      reportSaveFailure("this workout", err);
     } finally {
       setBusy(false);
     }
@@ -333,12 +343,14 @@ function CompletedEditModal({
     }
   };
 
+  const { layer, dialog, close } = useDialog(`Edit ${item.name}`, onClose, busy);
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet compact" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet compact" {...dialog}>
         <header className="sheet-head">
           <h2>{item.name}</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={20} />
           </button>
         </header>
@@ -354,6 +366,11 @@ function CompletedEditModal({
             <span>Calories burned</span>
             <NumberField value={kcal} min={0} max={5000} onChange={setKcal} aria-label="Calories burned" />
           </label>
+          {gone && (
+            <div className="notice notice-error" role="alert">
+              {ENTRY_GONE}
+            </div>
+          )}
         </div>
         <footer className="sheet-foot">
           <button className="btn danger" disabled={busy} onClick={() => void remove()}>

@@ -37,6 +37,7 @@ vi.mock("../data/repository", () => ({
     listSleep: async () => [],
     listWeights: async () => [{ date: today, weightKg: 81.6 }],
     listWorkoutSessions: async () => [],
+    getDiaryEntry: async (id: string) => diary.find((e) => e.id === id) ?? null,
     updateDiaryEntry,
   }),
 }));

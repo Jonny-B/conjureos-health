@@ -20,6 +20,7 @@ import {
   withdrawAiJournalConsent,
 } from "../features/aiConsent";
 import type { AiJournalConsent } from "../types";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * Settings (the cog) — strictly "about your app", NOT a plan editor.
@@ -53,6 +54,7 @@ export function SettingsSheet({
   // A withdrawal of the AI agreement in this session could not be saved.
   const [aiNotSaved, setAiNotSaved] = useState(aiWithdrawalNotSaved);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [clearing, setClearing] = useState(false);
   // Giving the agreement here, not only from a feature that asks for it: the
   // food estimates ConjureOS's assistant and other apps ask for are refused
   // with a line that sends the person here (bridge/actions.ts,
@@ -109,12 +111,15 @@ export function SettingsSheet({
     }
   };
 
+  // Up until a delete or a withdrawal has said how it went.
+  const { layer, dialog, close } = useDialog("Settings", onClose, clearing || withdrawing);
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <header className="sheet-head">
           <h2>Settings</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={20} />
           </button>
         </header>
@@ -235,6 +240,7 @@ export function SettingsSheet({
                 key={item.kind}
                 label={item.label}
                 desc={item.desc}
+                onBusy={setClearing}
                 onClear={async () => {
                   try {
                     await clearHistory(item.kind);
@@ -250,6 +256,7 @@ export function SettingsSheet({
             <ResetRow
               label="Clear all history"
               desc="Everything above, in one go"
+              onBusy={setClearing}
               danger
               onClear={async () => {
                 const left = await clearAllHistories();
@@ -265,6 +272,7 @@ export function SettingsSheet({
                 "The record of what you agreed to is kept, and so is any food you sent to the shared food database."
               }
               danger
+              onBusy={setClearing}
               onClear={async () => {
                 const left = await deleteEverything();
                 setUnitsState("metric");
@@ -276,7 +284,7 @@ export function SettingsSheet({
         </div>
 
         <footer className="sheet-foot">
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={close}>
             Done
           </button>
         </footer>
@@ -307,12 +315,14 @@ function ResetRow({
   desc,
   question,
   danger = false,
+  onBusy,
   onClear,
 }: {
   label: string;
   desc: string;
   question?: string;
   danger?: boolean;
+  onBusy: (busy: boolean) => void;
   /** Resolves with the names of what is still stored: none when it worked. */
   onClear: () => Promise<string[]>;
 }) {
@@ -336,7 +346,9 @@ function ResetRow({
     }
     if (state !== "armed") return;
     setState("busy");
+    onBusy(true);
     const failed = await onClear().catch(() => [label]);
+    onBusy(false);
     setLeft(failed);
     setState(failed.length ? "idle" : "done"); // the effect above returns "done" to idle
   };

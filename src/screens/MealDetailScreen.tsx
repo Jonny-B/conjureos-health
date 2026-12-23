@@ -14,13 +14,14 @@ import {
 import { parseServingGrams } from "../features/foods/serving";
 import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository } from "../data/repository";
-import { entryMacros, isAiEstimate } from "../features/diary";
+import { ENTRY_GONE, entryMacros, isAiEstimate } from "../features/diary";
 import { recentFoodsForMeal, type RecentFood } from "../features/recentFoods";
 import { groupEntries, suggestGroupName } from "../features/grouping";
 import { BarcodeIcon, CheckIcon, DiamondIcon, EditIcon, SearchIcon, TrashIcon } from "../components/icons";
 import { AiEstimateBadge } from "../components/AiEstimateBadge";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { NumberField } from "../components/NumberField";
+import { useDialog } from "../hooks/useDialog";
 
 interface Props {
   date: string;
@@ -288,9 +289,11 @@ function GroupNameSheet({
     }
   };
 
+  const { layer, dialog } = useDialog("Name this group", onCancel, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Name this group" onClick={onCancel}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>Name this group</h2>
         </div>
@@ -523,6 +526,11 @@ function EntryEditModal({
     if (!servingGrams) delete food.servingGrams;
     try {
       const repo = await getRepository();
+      if (!(await repo.getDiaryEntry(entry.id))) {
+        setError(ENTRY_GONE);
+        setBusy(false);
+        return;
+      }
       await repo.updateDiaryEntry(entry.id, {
         food,
         meal,
@@ -551,12 +559,14 @@ function EntryEditModal({
 
   const total = (v: number) => Math.round(v * q);
 
+  const { layer, dialog, close } = useDialog("Edit item", onClose, busy);
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet entry-edit" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet entry-edit" {...dialog}>
         <header className="sheet-head">
           <h2>Edit item</h2>
-          <button className="link-btn" onClick={onClose}>
+          <button className="link-btn" onClick={close}>
             Cancel
           </button>
         </header>
@@ -636,7 +646,11 @@ function EntryEditModal({
             This entry: <strong>{total(macros.calories)} cal</strong> · {total(macros.protein)} g protein ·{" "}
             {total(macros.carbs)} g carbs · {total(macros.fat)} g fat
           </div>
-          {error && <div className="notice notice-error">{error}</div>}
+          {error && (
+            <div className="notice notice-error" role="alert">
+              {error}
+            </div>
+          )}
         </div>
 
         <footer className="sheet-foot entry-edit-foot">

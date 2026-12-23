@@ -14,6 +14,7 @@ import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 const SEVERITY = [1, 2, 3, 4, 5];
 
@@ -52,12 +53,14 @@ export function SymptomSheet({
     }
   };
 
+  const { layer, dialog, close } = useDialog("Record how you felt", onClose, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Record how you felt" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>How you felt</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={18} />
           </button>
         </div>

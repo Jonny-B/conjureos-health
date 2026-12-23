@@ -30,6 +30,7 @@ import {
   DISCLOSURE_SENDS,
   DISCLOSURE_WITHHOLDS,
 } from "../features/aiConsent";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * Which feature opened the sheet: it names the agree button. Those that send
@@ -77,10 +78,12 @@ export function AiConsentSheet({
 }) {
   const [includeNotes, setIncludeNotes] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Escape is Chat's to take as no answer, like a tap outside.
+  const { layer, dialog } = useDialog("Before anything goes to the AI", onDismiss ?? onCancel, busy);
 
   return (
-    <div className="sheet-backdrop" onClick={onDismiss ?? onCancel}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <header className="sheet-head">
           <h2>Before anything goes to the AI</h2>
         </header>
