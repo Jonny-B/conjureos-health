@@ -15,6 +15,8 @@ interface VFSBridge {
   ls: (path: string) => Promise<string[]>;
   mkdir: (path: string) => Promise<void>;
   rm: (path: string) => Promise<void>;
+  /** The host's only; there is no in-memory stand-in. */
+  stat?: (path: string) => Promise<{ size: number; modifiedAt: string }>;
 }
 
 declare global {
