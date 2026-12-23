@@ -12,7 +12,6 @@ import { WellbeingCard } from "../components/WellbeingCard";
 import { AskHealthSheet } from "../components/AskHealthSheet";
 import { ASK_FROM_HOME } from "../features/ask/ask";
 import { exerciseCaloriesForDate } from "../features/exercise";
-import { planTracksCalories } from "../features/plan/model";
 
 interface Props {
   date: string;
@@ -21,6 +20,9 @@ interface Props {
   banner?: ReactNode;
   nonce: number;
   plan: Plan | null;
+  /** False for someone with no calorie target (features/plan/model.ts): the
+   *  card then shows what was eaten and nothing to be under or over. */
+  tracksCalories: boolean;
   profile: Profile | null;
   onChangeDate: (date: string) => void;
   onOpenMeal: (meal: MealType) => void;
@@ -38,6 +40,7 @@ export function DiaryScreen({
   banner,
   nonce,
   plan,
+  tracksCalories,
   profile,
   onChangeDate,
   onOpenMeal,
@@ -70,9 +73,6 @@ export function DiaryScreen({
   const isToday = date === todayISO();
   const total = view?.total ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
   const mealCal = (m: MealType) => view?.perMeal[m].calories ?? 0;
-  // A logging-only plan (the safety gate's mode) has no calorie target, so the
-  // card shows what was eaten and nothing to be under or over.
-  const tracksCalories = planTracksCalories(plan);
 
   return (
     <div className="diary">
@@ -168,7 +168,7 @@ export function DiaryScreen({
           nonce={nonce}
           onMutated={onMutated}
         />
-        <PlanCard plan={plan} goals={goals} onOpen={onOpenPlan} />
+        <PlanCard plan={plan} goals={goals} tracksCalories={tracksCalories} onOpen={onOpenPlan} />
         <AskHealthCard onAsk={setAsking} />
       </div>
 

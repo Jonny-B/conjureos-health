@@ -5,6 +5,7 @@ import { reportSaveFailure } from "../data/saveFailure";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { clearAllHistories, clearHistory, deleteEverything, visibleHistoryItems } from "../features/resetData";
+import { withSafetyAnswers } from "../features/plan/planService";
 import { HealthDataPolicy } from "../components/HealthDataPolicy";
 import { useAiAgreement } from "../components/useAiAgreement";
 import {
@@ -99,7 +100,7 @@ export function SettingsSheet({
     try {
       const repo = await getRepository();
       const current = profile ?? (await repo.getProfile()) ?? { ...DEFAULT_PROFILE, placeholderStats: true as const };
-      const next: Profile = { ...current, units: u };
+      const next: Profile = { ...withSafetyAnswers(current, await repo.getPlan()), units: u };
       await repo.saveProfile(next);
       onSave(goals, next);
     } catch (err) {
@@ -227,7 +228,7 @@ export function SettingsSheet({
           <div className="reset-list">
             <p className="muted small reset-warning">
               Clearing is permanent, here and on your other devices. Only Delete everything, at the
-              end, removes your profile, units and saved foods.
+              end, removes your profile, units, safety check answers and saved foods.
             </p>
             {visibleHistoryItems().map((item) => (
               <ResetRow

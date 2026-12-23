@@ -49,7 +49,9 @@ The tabs are Diary, Add, Plan and Journal; Settings is the cog in the header.
   come from a Mifflin-St Jeor estimate for your goal, with a manual override, and
   the AI writes the plan's goals. The safety step puts anyone under 18, pregnant
   or with a heart condition on a logging-only plan with no calorie target, made
-  in the app without the AI; no number, "left" or "over" is shown or handed out for it. The Plan tab holds the
+  in the app without the AI; no number, "left" or "over" is shown or handed out for it.
+  Those answers stay on the profile when the plan goes, and only "Delete everything"
+  drops them. The Plan tab holds the
   daily targets, the weekly movement goal and its progress, and the weight graph
   with a weigh-in, history and BMI.
 - **Journal** — a month grid, a day's timeline of food, water, sleep, symptoms,

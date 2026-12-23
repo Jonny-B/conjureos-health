@@ -4,8 +4,8 @@
  * Each item wipes ONE history: the food diary, weight history, exercise
  * (entries + daily check-offs), sleep, water, symptoms, the Ask Health
  * conversation, the current plan, or archived plans. "Clear all history" runs
- * the lot. The profile, units and saved foods aren't histories; only "Delete
- * everything" removes those.
+ * the lot. The profile, units, safety check answers and saved foods aren't
+ * histories; only "Delete everything" removes those.
  *
  * Nothing here runs on its own: a user's stored data is only ever deleted by
  * the user, from these rows. That includes the files the removed trainer left:
@@ -22,6 +22,7 @@ import { getRepository } from "../data/repository";
 import { removeFile, vfs } from "../bridge/vfs";
 import { CUSTOM_FOODS_PATH } from "./foods/customFoods";
 import { forgetFoods } from "./foods/foodSearch";
+import { keepSafetyAnswers } from "./plan/planService";
 import { removeNutritionSummary } from "./sharedSummary";
 
 /** One independently clearable slice of the user's history. */
@@ -49,7 +50,7 @@ export const HISTORY_ITEMS: { kind: HistoryKind; label: string; desc: string }[]
   {
     kind: "plan",
     label: "Current plan",
-    desc: "Your goal, dates, daily targets and plan notes. Weigh-ins and diary are kept.",
+    desc: "Your goal, dates, daily targets and plan notes. Weigh-ins, diary and safety check answers are kept.",
   },
   { kind: "planHistory", label: "Past plans", desc: "Only the archive of previous plans" },
 ];
@@ -117,8 +118,12 @@ export async function clearHistory(kind: HistoryKind): Promise<void> {
       return every(
         // The ACTIVE plan. Nothing here used to clear it — "Past plans" only ever
         // removed the archive — so a user who cleared everything still landed on
-        // the Plan tab with their old plan intact.
-        () => repo.clearPlan(),
+        // the Plan tab with their old plan intact. The safety check answers on it
+        // stay, with the profile: they decide what may be shown without a plan.
+        async () => {
+          await keepSafetyAnswers();
+          await repo.clearPlan();
+        },
         // The plan's daily targets were copied into the stored goals.
         () => repo.clearGoals(),
         // `coach.json` is the memory the removed trainer kept: a narrative

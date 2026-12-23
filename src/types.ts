@@ -251,6 +251,9 @@ export interface Profile {
   /** Set while the numbers above are the defaults rather than the person's own:
    *  they chose units, or got a plan that asks for no height or weight. */
   placeholderStats?: true;
+  /** The latest safety check answers, kept here as well as on the plan so that
+   *  they outlive it (features/plan/model.ts, `safetyAnswers`). */
+  safety?: SafetyIntake;
   /** Guided-setup progress. Absent ⇒ setup never started. Additive; rides
    *  saveProfile, so it works on both the mock and Supabase backends. */
   setup?: ProfileSetup;
@@ -359,6 +362,13 @@ export interface SafetyIntake {
   cardiacFlag: boolean;
   /** Self-reported baseline, reuses the profile scale. */
   activityLevel: ActivityLevel;
+  /** When these answers were given. Absent on a plan from before this was kept,
+   *  whose `createdAt` says it. */
+  answeredAt?: string;
+  /** The age on the profile was typed by the person, and the sex picked by
+   *  them. Older versions filled both in and kept no word of it. */
+  ageGiven?: true;
+  sexGiven?: true;
 }
 
 /**

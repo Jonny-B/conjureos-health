@@ -12,11 +12,12 @@
  * told) and the returned in-memory plan stays authoritative for the session.
  */
 
-import type { AgeBand, Goals, Plan, PlanGoal, PlanTargets, Profile } from "../../types";
+import type { AgeBand, Goals, Plan, PlanGoal, PlanTargets, Profile, SafetyIntake } from "../../types";
 import { DEFAULT_PROFILE } from "../../types";
 import { getRepository } from "../../data/repository";
 import { persist } from "../../data/saveFailure";
-import { modeTracksFood } from "./model";
+import { loggingGoals } from "./display";
+import { modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
 import { recommendGoals } from "../goals";
 
 /** Body stats the wizard collects, reconciled into the Profile on commit. */
@@ -108,18 +109,48 @@ export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
   };
 }
 
+/** The answers as given now, dated after any this device has seen, so that a
+ *  slow clock does not make them the older ones. */
+function answeredNow(safety: SafetyIntake, before: SafetyIntake | undefined): SafetyIntake {
+  const last = Date.parse(before?.answeredAt ?? "");
+  return { ...safety, answeredAt: new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString() };
+}
+
+/**
+ * The profile with the safety answers in force on it. Every save of a profile
+ * goes through this or writes new answers: two devices merge the profile as one
+ * value, so a later copy saved without them would win over one that has them.
+ */
+export function withSafetyAnswers(profile: Profile, plan: Plan | null): Profile {
+  const safety = safetyAnswers(plan, profile);
+  return safety && safety !== profile.safety ? { ...profile, safety } : profile;
+}
+
+/** Keep the plan's safety answers with the profile, so that they outlive it.
+ *  Rejects when they could not be saved: the plan must not go before that. */
+export async function keepSafetyAnswers(): Promise<void> {
+  const repo = await getRepository();
+  const [plan, profile] = await Promise.all([repo.getPlan(), repo.getProfile()]);
+  if (!plan?.safety) return;
+  const next = withSafetyAnswers(profile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, plan);
+  if (next !== profile) await repo.saveProfile(next);
+}
+
 /**
  * Persist a newly-created plan and reconcile the other two stores:
  *  - merge the wizard's body stats into the Profile (so Trends/BMI work and the
  *    user never re-enters height/weight in settings), and
  *  - project the plan's targets into stored Goals (so the diary rings match even
  *    on code paths that read Goals directly).
+ * The safety answers go on both.
  */
 export async function commitNewPlan(
-  plan: Plan,
+  created: Plan,
   ctx: { body?: WizardBody; currentProfile: Profile | null; currentGoals: Goals },
 ): Promise<CommitResult> {
   const repo = await getRepository();
+  const safety = answeredNow(created.safety, safetyAnswers(await loadPlan(), ctx.currentProfile));
+  const plan: Plan = { ...created, safety };
   await persist("your plan", repo.savePlan(plan));
 
   let profile = ctx.currentProfile;
@@ -131,7 +162,7 @@ export async function commitNewPlan(
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const finalProfile: Profile = profile ?? { ...DEFAULT_PROFILE, placeholderStats: true };
+  const finalProfile: Profile = { ...(profile ?? { ...DEFAULT_PROFILE, placeholderStats: true }), safety };
   await persist("your profile", repo.saveProfile(finalProfile));
   profile = finalProfile;
 
@@ -239,8 +270,9 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
  * The recompute is the fix for the old cog behaviour, where editing goal weight
  * only moved `profile.direction` and never touched the calorie target, so the
  * diary ring never changed. Targets only recompute when the mode tracks food; a
- * plan that doesn't (logging-only, or a legacy get-fit one) keeps whatever
- * (null) target it had.
+ * legacy get-fit plan keeps whatever (null) target it had. A plan the safety
+ * check gates gets no target and the built-in goals, whatever it stored: older
+ * versions had the AI write those (bug hunt D8 H4).
  */
 export async function modifyPlanInPlace(
   plan: Plan,
@@ -248,26 +280,33 @@ export async function modifyPlanInPlace(
   patch: Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "safety">,
   ctx: { currentProfile: Profile | null; currentGoals: Goals },
 ): Promise<CommitResult> {
-  const profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body);
+  const before = safetyAnswers(plan, ctx.currentProfile);
+  const safety = patch.safety ? answeredNow(patch.safety, before) : before;
+  const profile: Profile = {
+    ...mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body),
+    ...(safety ? { safety } : {}),
+  };
   const repo = await getRepository();
   await persist("your profile", repo.saveProfile(profile));
 
-  const targets: PlanTargets = modeTracksFood(plan.mode)
-    ? goalsToTargets(recommendGoals(profile))
-    : plan.targets ?? { dailyCalories: null };
+  const gated = !planTracksCalories(plan, profile);
+  const targets: PlanTargets = gated
+    ? { dailyCalories: null }
+    : modeTracksFood(plan.mode)
+      ? goalsToTargets(recommendGoals(profile))
+      : plan.targets ?? { dailyCalories: null };
 
-  // Patch intentionally omits goals / mode → updatePlan's spread preserves
-  // them, along with a legacy plan's program.
+  // Goals and mode are patched only for a gated plan; otherwise updatePlan's
+  // spread preserves them, along with a legacy plan's program.
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch },
+    {
+      targets,
+      ...patch,
+      ...(safety ? { safety } : {}),
+      ...(gated ? { mode: "logging_only" as const, goals: loggingGoals() } : {}),
+    },
     { currentGoals: ctx.currentGoals },
   );
   return { plan: next, profile, goals };
-}
-
-/** Drop the active plan. */
-export async function clearPlan(): Promise<void> {
-  const repo = await getRepository();
-  await persist("that change to your plan", repo.clearPlan());
 }

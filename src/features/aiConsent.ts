@@ -133,6 +133,8 @@ export const AI_FEATURES: readonly string[] = [
  * app, so building it sends nothing; Ask Health and Find patterns are told
  * that they have no calorie target and why, instead of an old goal; and Ask
  * Health is sent the latest weigh-in, however old, not the plan's weight.
+ * The no-calorie-target line was corrected in review before v5 shipped, so it
+ * stays v5: the answers outlive the plan, and so does what is said of them.
  *
  * The version package.json declares (`conjureos.aiAgreement.version`) is this
  * one: ConjureOS reads it to tell whether an agreement on file still counts.
@@ -168,7 +170,7 @@ export const DISCLOSURE_SENDS: string[] = [
   "For Find patterns and Ask Health, daily totals: calories, protein, water, sleep length, exercise calories",
   "For Find patterns and Ask Health, your weight on days you recorded one",
   "Ask Health: your latest weight, and your goal (losing, gaining, or maintaining)",
-  "For Find patterns and Ask Health, if your plan has no calorie target: that you are under 18, pregnant or recently postpartum, or have a heart condition, without saying which",
+  "For Find patterns and Ask Health, if your safety check answers rule out a calorie target: that you are under 18, pregnant or recently postpartum, or have a heart condition, without saying which",
   "Symptoms you logged, with the severity you picked (Find patterns also sends the time of day)",
   "The names of foods you ate (up to 12 a day for Find patterns; up to 25 for today, with Ask Health)",
 ];

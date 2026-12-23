@@ -73,6 +73,18 @@ describe("Supabase backend keeps on-device data (plans, check-offs, sleep, water
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // No column for them, so they are kept here (bug hunt D8, Health review 2).
+  it("keeps the safety check answers of a profile, and drops them with it", async () => {
+    const row = { sex: "female", age: 32, height_cm: 170, weight_kg: 70, activity_level: "light", direction: "maintain", goal_weight_kg: null, units: "metric" };
+    vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, json: async () => [row] }) as unknown as Response);
+    const safety = { ...plan.safety, pregnant: true, answeredAt: "2026-10-01T00:00:00Z" };
+    const profile = (await repo.getProfile())!;
+    await repo.saveProfile({ ...profile, safety });
+    expect(await new SupabaseRepository().getProfile()).toMatchObject({ age: 32, safety: { pregnant: true } });
+    await repo.clearProfile();
+    expect((await new SupabaseRepository().getProfile())!.safety).toBeUndefined();
+  });
+
   it("saves daily check-offs", async () => {
     await repo.markCheckoff("g1", "2026-09-24", true);
     await repo.saveDayLog("2026-09-24", { weightKg: 80 });

@@ -143,9 +143,9 @@ const PATTERNS_SCOPE = `THIS CONVERSATION
 - Answer from that range. If a question needs today's diary, say it is best asked from the home screen.`;
 
 /**
- * Said instead of a goal for someone whose plan has no calorie target. Only
- * the safety check makes such a plan (features/safety/intakeGate.ts), and the
- * goal on their profile is from before it.
+ * Said instead of a goal for someone with no calorie target, plan or not. Only
+ * the safety check takes it away (features/plan/model.ts, `planTracksCalories`),
+ * and the goal on their profile is from before it.
  */
 const NO_TARGET_NOTE =
   "This user has no calorie target. The app sets none for them, because their safety check says they are " +

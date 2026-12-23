@@ -96,7 +96,7 @@ beforeEach(async () => {
   complete.mockReset();
   for (const k of Object.keys(files)) delete files[k];
   profile = {
-    sex: "female", age: 34, heightCm: 168, weightKg: 70, activityLevel: "moderate",
+    sex: "male", age: 34, heightCm: 168, weightKg: 70, activityLevel: "moderate",
     direction: "lose", units: "metric",
   };
   diary = [];

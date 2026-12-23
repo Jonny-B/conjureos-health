@@ -38,6 +38,8 @@ import { DiaryScreen } from "./screens/DiaryScreen";
 import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
+import { planToShow } from "./features/plan/display";
+import { planTracksCalories } from "./features/plan/model";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
 import { PlanScreen } from "./screens/PlanScreen";
 import { JournalScreen } from "./screens/JournalScreen";
@@ -255,6 +257,10 @@ export function App() {
   // The diary's rings read from the plan's targets when it tracks food, falling
   // back to the separately-stored goals otherwise.
   const effectiveGoals = useMemo(() => targetsToGoals(plan, goals), [plan, goals]);
+  // What the screens show of it, and whether there is a target at all: the
+  // safety check answers decide both, and outlive the plan.
+  const shownPlan = useMemo(() => planToShow(plan, profile), [plan, profile]);
+  const tracksCalories = planTracksCalories(plan, profile);
 
   const openAdd = useCallback(
     (meal: MealType, mode: AddMode = "search", returnTo: Tab = "diary") => {
@@ -353,11 +359,11 @@ export function App() {
 
   /** Open the wizard in edit mode, prefilled from the active plan. */
   const editPlan = useCallback(() => {
-    if (!plan) return;
+    if (!shownPlan) return;
     setSettingsOpen(false);
-    setPlanEditor(plan);
+    setPlanEditor(shownPlan);
     setPlanWizardOpen(true);
-  }, [plan]);
+  }, [shownPlan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -423,7 +429,11 @@ export function App() {
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
-      <PlanBanner onOpen={() => setPlanWizardOpen(true)} onDismiss={() => setPlanBannerDismissed(true)} />
+      <PlanBanner
+        tracksCalories={tracksCalories}
+        onOpen={() => setPlanWizardOpen(true)}
+        onDismiss={() => setPlanBannerDismissed(true)}
+      />
     ) : null;
 
   const diaryScreen = (
@@ -433,7 +443,8 @@ export function App() {
       onMutated={() => setNonce((n) => n + 1)}
       banner={planBanner}
       nonce={nonce}
-      plan={plan}
+      plan={shownPlan}
+      tracksCalories={tracksCalories}
       profile={profile}
       onChangeDate={setDate}
       onOpenMeal={openMeal}
@@ -508,7 +519,8 @@ export function App() {
           <PlanScreen
             nonce={nonce}
             profile={profile}
-            plan={plan}
+            plan={shownPlan}
+            tracksCalories={tracksCalories}
             goals={effectiveGoals}
             onPlanChange={setPlan}
             onEditPlan={editPlan}

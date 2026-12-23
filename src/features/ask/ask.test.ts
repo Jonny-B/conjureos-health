@@ -156,6 +156,17 @@ describe("askHealth", () => {
     expect(system).not.toContain("\u2014");
   });
 
+  // Health review 2: the answers outlive the plan, and an age under 18 counts.
+  it.each([{ safety: { pregnant: true } }, { age: 15 }])("tells it so without a plan too (%j)", async (extra) => {
+    const { askHealth } = await import("./ask");
+    complete.mockResolvedValue("ok");
+    profileExtra = extra;
+    await askHealth("How am I doing?");
+    const { system } = sentRequest();
+    expect(system).toContain("This user has no calorie target.");
+    expect(system).not.toMatch(/losing weight\.|2200 cal|Targets:/);
+  });
+
   // Bug hunt D8 H24.
   it("is told the newest weigh-in, not the weight the plan was made with", async () => {
     const { askHealth } = await import("./ask");

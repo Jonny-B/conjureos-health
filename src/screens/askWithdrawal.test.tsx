@@ -180,7 +180,7 @@ async function home() {
       date={TODAY}
       goals={{ calories: 2200, protein: 150, carbs: 200, fat: 70 }}
       nonce={0}
-      plan={null}
+      plan={null} tracksCalories
       profile={null}
       onChangeDate={() => {}}
       onOpenMeal={() => {}}

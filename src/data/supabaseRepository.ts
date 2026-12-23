@@ -111,7 +111,10 @@ export class SupabaseRepository implements Repository {
     const rows = await this.client.select<ProfileRow>("profiles", "select=*&limit=1");
     const r = rows[0];
     if (!r) return null;
+    // The safety check answers have no column; saveProfile keeps them on-device.
+    const safety = (await (await this.localStore()).getProfile())?.safety;
     return {
+      ...(safety ? { safety } : {}),
       sex: r.sex,
       age: r.age,
       heightCm: r.height_cm,
@@ -138,10 +141,12 @@ export class SupabaseRepository implements Repository {
       },
       "user_id",
     );
+    if (p.safety) await (await this.localStore()).saveProfile(p);
   }
 
   async clearProfile(): Promise<void> {
     await this.client.remove("profiles", "user_id=not.is.null");
+    await (await this.localStore()).clearProfile();
   }
 
   async getGoals(): Promise<Goals> {

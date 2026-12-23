@@ -396,11 +396,13 @@ describe("wizard step 2 says what goes to the AI", () => {
     expectCopyRules(intro());
   });
 
-  it("says the safety check's answers stay in the app", async () => {
+  it("says where the safety check's answers go, and what the AI is told of them", async () => {
     await stepTwo();
     const line = [...container.querySelectorAll("p")].find((p) => p.textContent?.startsWith("These answers"));
     expect(line?.textContent).toBe(
-      "These answers decide the kind of plan. They are saved with it in your ConjureOS account, and they do not go to the AI.",
+      "These answers decide the kind of plan. They are kept with your profile in your ConjureOS account, " +
+        "and making a plan never sends them to an AI. If one of them applies, Ask Health and Find patterns " +
+        "tell the AI that one does, but not which.",
     );
   });
 
@@ -410,6 +412,6 @@ describe("wizard step 2 says what goes to the AI", () => {
     act(() => pregnant.click());
     await settle();
     expect(intro()).not.toMatch(/age, sex|height|weight/);
-    expect(intro()).toContain("None of these answers go to the AI");
+    expect(intro()).toContain("This kind of plan is made in this app, so making it sends nothing to an AI.");
   });
 });

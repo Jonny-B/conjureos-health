@@ -16,7 +16,7 @@ import { AlertTriangle, CheckIcon, CloseIcon } from "../components/icons";
 import { createPlan, type CreatePlanResult, type PlanStage } from "../features/plan/generate";
 import { getRepository } from "../data/repository";
 import type { PlanInput } from "../features/plan/model";
-import { modeTracksFood } from "../features/plan/model";
+import { givenStats, modeTracksFood, safetyAnswers } from "../features/plan/model";
 import type { WizardBody } from "../features/plan/planService";
 import { decidePlanEdit } from "../features/plan/planService";
 import { useAiAgreement } from "../components/useAiAgreement";
@@ -34,9 +34,7 @@ interface Props {
   /**
    * The user's existing profile, if they've already entered body stats via the
    * cog (or a prior plan). The wizard PREFILLS from it so those metrics aren't
-   * re-typed — and, critically, aren't overwritten on commit: without prefill
-   * the wizard's hardcoded defaults (female/30/…) would clobber real cog data
-   * when `commitNewPlan` merges `body.sex ?? base.sex`.
+   * re-typed. Its safety answers open the safety check as last answered.
    */
   profile?: Profile | null;
   /**
@@ -99,15 +97,18 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const mode: PlanMode = "eat_better";
   // Step 2 (safety intake) — age is a number now; the band is derived.
   // Prefill every body-stat field from the existing profile so nothing entered
-  // in the cog is lost or re-typed; fall back to the same defaults as before
-  // when there's no profile yet. A profile whose stats are placeholders is not
-  // one to prefill from.
+  // in the cog is lost or re-typed. A profile whose stats are placeholders is
+  // not one to prefill from.
   const stats = profile?.placeholderStats ? undefined : profile;
-  // Age has no default: it decides whether the app may set a calorie target.
-  // A person with a plan has been asked for it.
-  const [age, setAge] = useState<number | undefined>(editPlan ? profile?.age : stats?.age);
-  const [pregnant, setPregnant] = useState(editPlan?.safety?.pregnant === true);
-  const [cardiacFlag, setCardiacFlag] = useState(editPlan?.safety?.cardiacFlag === true);
+  // Age and sex have no default: they decide whether the app may set a calorie
+  // target, and which. What an older version filled in is not an answer.
+  const given = givenStats(editPlan, profile);
+  const [age, setAge] = useState<number | undefined>(given.age);
+  // The boxes open as last ticked, plan or not, so that unticking one is a
+  // choice.
+  const answered = safetyAnswers(editPlan, profile);
+  const [pregnant, setPregnant] = useState(answered?.pregnant === true);
+  const [cardiacFlag, setCardiacFlag] = useState(answered?.cardiacFlag === true);
   // Step 3 (inputs)
   const [goalText, setGoalText] = useState(editPlan?.goalText ?? "");
   const [startDate, setStartDate] = useState(editPlan?.startDate ?? todayISO());
@@ -116,7 +117,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [heightCm, setHeightCm] = useState<number | undefined>(stats?.heightCm);
   const [weightKg, setWeightKg] = useState<number | undefined>(stats?.weightKg);
   const [goalWeightKg, setGoalWeightKg] = useState<number | undefined>(stats?.goalWeightKg);
-  const [sex, setSex] = useState<Sex>(stats?.sex ?? "female");
+  const [sex, setSex] = useState<Sex | undefined>(given.sex);
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(profile?.activityLevel ?? "moderate");
   // No lose/maintain/gain selector — the goal weight vs current weight already
   // says it. Below = lose, above = gain, blank/equal = maintain.
@@ -150,7 +151,14 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
   // No plan is built while the age is blank (`inputsValid`).
   const ageBand = ageToBand(age ?? 18);
-  const intake: SafetyIntake = { ageBand, pregnant, cardiacFlag, activityLevel };
+  const intake: SafetyIntake = {
+    ageBand,
+    pregnant,
+    cardiacFlag,
+    activityLevel,
+    ageGiven: true,
+    ...(sex ? { sexGiven: true } : {}),
+  };
   const gated = requiresLoggingOnly(intake);
   const effectiveMode = resolveSafeMode(mode, intake);
   const tracksFood = modeTracksFood(effectiveMode);
@@ -158,7 +166,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   /** Calorie target computed from the profile (Mifflin) — the app owns this, so
    *  a plan is never rejected just because the AI omitted the number. */
   const localCalorieTarget = (): number | null => {
-    if (!tracksFood || age == null || heightCm == null || weightKg == null) return null;
+    if (!tracksFood || age == null || sex == null || heightCm == null || weightKg == null) return null;
     const p: Profile = {
       sex,
       age,
@@ -237,12 +245,12 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     });
   };
 
-  const inputsValid = age != null && (!tracksFood || (heightCm != null && weightKg != null));
+  const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
 
   /** The body stats to reconcile into the profile on commit (shared by the
    *  new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
-    sex: tracksFood ? sex : undefined,
+    sex,
     heightCm: tracksFood ? heightCm : undefined,
     weightKg: tracksFood ? weightKg : undefined,
     // Null, not absent: an emptied box takes the stored goal weight away.
@@ -315,12 +323,13 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           <WizardHead n={2} title="About you" />
           {/* What this step sends is what buildInput puts in the plan request:
               the body answers only for a plan that counts calories, and the
-              safety answers never. Someone must not leave a safety box unticked
-              to keep it from an AI. */}
+              safety answers never. Ask Health and Find patterns do tell the AI
+              that one of the safety answers applies (NO_TARGET_NOTE in
+              features/ask/ask.ts), and both lines here must stay true of it. */}
           <p className="muted small">
             {tracksFood
               ? "Everything about your body in one place. Building your plan sends your age, sex, height, weight and goal weight to an AI, and only with your agreement."
-              : "Everything about your body in one place. This kind of plan is made in this app. None of these answers go to the AI."}
+              : "Everything about your body in one place. This kind of plan is made in this app, so making it sends nothing to an AI."}
           </p>
 
           <div className="form-grid">
@@ -352,8 +361,9 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
           <div className="section-label">Safety check</div>
           <p className="muted small">
-            These answers decide the kind of plan. They are saved with it in your ConjureOS
-            account, and they do not go to the AI.
+            These answers decide the kind of plan. They are kept with your profile in your
+            ConjureOS account, and making a plan never sends them to an AI. If one of them applies,
+            Ask Health and Find patterns tell the AI that one does, but not which.
           </p>
           <label className="check-row">
             <input type="checkbox" checked={pregnant} onChange={(e) => setPregnant(e.target.checked)} />
@@ -374,7 +384,11 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             </div>
           )}
 
-          {age == null && <p className="muted small">Enter your age to continue.</p>}
+          {age == null ? (
+            <p className="muted small">Enter your age to continue.</p>
+          ) : (
+            tracksFood && sex == null && <p className="muted small">Choose your sex to continue. It changes the calorie estimate.</p>
+          )}
           <div className="wizard-nav">
             <button className="btn" onClick={() => setStep("mode")}>Back</button>
             <button className="btn primary" disabled={!inputsValid} onClick={() => setStep("inputs")}>
@@ -460,7 +474,11 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
         <div className="mode-body wizard-step">
           <WizardHead n={4} title="Review your changes" />
 
-          <p className="plan-summary">We'll update this plan in place and keep its goals as they are.</p>
+          <p className="plan-summary">
+            {gated
+              ? "We'll update this plan in place."
+              : "We'll update this plan in place and keep its goals as they are."}
+          </p>
 
           {tracksFood && localCalorieTarget() != null ? (
             <div className="calorie-callout">
@@ -474,7 +492,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
               </span>
             </div>
           ) : (
-            <p className="muted small">Your daily targets stay the same for this kind of plan.</p>
+            <p className="muted small">This plan has no calorie target.</p>
           )}
 
           <div className="wizard-nav">

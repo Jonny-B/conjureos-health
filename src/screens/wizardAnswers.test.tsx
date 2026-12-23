@@ -35,7 +35,7 @@ const planOf = (over: Partial<Plan>): Plan => ({
   id: "p1", mode: "eat_better", durationWeeks: 4, startDate: "2026-12-01", endDate: "2026-12-28",
   goals: [{ id: "g", label: "Protein at every meal", kind: "nutrition" }],
   targets: { dailyCalories: 1700 },
-  safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, activityLevel: "light" },
+  safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, activityLevel: "light", ageGiven: true, sexGiven: true },
   liability: { acknowledged: true, acceptedAt: "2026-12-01T00:00:00Z" },
   createdAt: "2026-12-01T00:00:00Z", goalText: "feel better", ...over,
 });
@@ -66,6 +66,12 @@ const type = (label: string, value: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(label), value);
     field(label).dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const pickSex = (value: string) =>
+  act(async () => {
+    const s = container.querySelector("select")!;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(s, value);
+    s.dispatchEvent(new Event("change", { bubbles: true }));
   });
 const box = (text: string) =>
   [...container.querySelectorAll("label.check-row")].find((l) => l.textContent?.includes(text))!.querySelector("input")!;
@@ -119,6 +125,57 @@ describe("someone the safety check gates (H4)", () => {
   });
 });
 
+describe("answers nobody gave (Health review 4, live finding L25)", () => {
+  it("asks for the sex, which starts unanswered, when a target is worked out from it", async () => {
+    await wizard(null);
+    await type("Age", "32");
+    await type("Height", "165");
+    await type("Weight", "60");
+    expect(container.querySelector("select")!.value).toBe("");
+    expect(button("Continue").disabled).toBe(true);
+    expect(container.textContent).toContain("Choose your sex to continue.");
+    await pickSex("female");
+    expect(button("Continue").disabled).toBe(false);
+  });
+
+  it.each([30, 28])("asks again for the %s an older version filled in, and for its Female", async (age) => {
+    const old = planOf({ safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, activityLevel: "light" } });
+    const out = await wizard({ ...person, age }, old);
+    expect(field("Age").value).toBe("");
+    expect(container.querySelector("select")!.value).toBe("");
+    expect(button("Continue").disabled).toBe(true);
+    await type("Age", "15");
+    await tap("Continue");
+    await tap("Rebuild my plan");
+    await tap("Start plan");
+    expect(out).toMatchObject({ plan: { mode: "logging_only" }, profile: { age: 15 } });
+  });
+
+  it("keeps what was typed or picked, and does not ask twice", async () => {
+    const old = planOf({ safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, activityLevel: "light" } });
+    await wizard({ ...person, age: 31, sex: "male" }, old);
+    expect(field("Age").value).toBe("31");
+    expect(container.querySelector("select")!.value).toBe("male");
+    const out = await wizard({ ...person, age: 30 }, old);
+    await type("Age", "30");
+    await pickSex("female");
+    await tap("Continue");
+    await tap("Review changes");
+    await tap("Save changes");
+    await wizard(out.profile, out.plan);
+    expect(field("Age").value).toBe("30");
+    expect(container.querySelector("select")!.value).toBe("female");
+  });
+});
+
+describe("the safety answers without a plan (Health review 2)", () => {
+  it("open as last given, so unticking one is a choice", async () => {
+    await wizard({ ...person, safety: { ageBand: "18_39", pregnant: true, cardiacFlag: false, activityLevel: "light", answeredAt: "2026-12-01T00:00:00Z" } });
+    expect(box("Pregnant").checked).toBe(true);
+    expect(box("heart condition").checked).toBe(false);
+  });
+});
+
 describe("editing a plan", () => {
   it("opens the safety boxes as they were answered and keeps them (H18)", async () => {
     const gated = planOf({ mode: "logging_only", safety: { ageBand: "18_39", pregnant: true, cardiacFlag: true, activityLevel: "light" } });
@@ -128,8 +185,12 @@ describe("editing a plan", () => {
     await act(async () => box("Pregnant").click());
     await tap("Continue");
     await tap("Review changes");
+    // Health review 1: its goals are the built-in ones now, not kept.
+    expect(container.textContent).not.toContain("keep its goals");
+    expect(container.textContent).toContain("This plan has no calorie target.");
     await tap("Save changes");
     expect(out.plan).toMatchObject({ id: "p1", mode: "logging_only", safety: { pregnant: false, cardiacFlag: true } });
+    expect(out.plan!.goals.map((g) => g.label)).toEqual(["Log everything you eat", "A weekly weigh-in"]);
   });
 
   it("goes back to a plan with a target once no answer rules it out (H18)", async () => {
@@ -137,6 +198,7 @@ describe("editing a plan", () => {
     await wizard(person, gated);
     await act(async () => box("Pregnant").click());
     expect(field("Weight")).not.toBeNull();
+    await pickSex("female");
     await tap("Continue");
     expect(button("Rebuild my plan")).toBeDefined();
   });

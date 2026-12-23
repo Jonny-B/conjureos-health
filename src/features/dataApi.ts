@@ -56,8 +56,8 @@ export interface EffectiveTargets {
  */
 export async function effectiveTargets(): Promise<EffectiveTargets> {
   const repo = await getRepository();
-  const [goals, plan] = await Promise.all([repo.getGoals(), readPlan(repo)]);
-  if (!planTracksCalories(plan)) return { tracksCalories: false, targets: null };
+  const [goals, plan, profile] = await Promise.all([repo.getGoals(), readPlan(repo), repo.getProfile()]);
+  if (!planTracksCalories(plan, profile)) return { tracksCalories: false, targets: null };
   return { tracksCalories: true, targets: targetsToGoals(plan, goals) };
 }
 

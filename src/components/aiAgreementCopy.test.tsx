@@ -85,7 +85,7 @@ describe("the lines say what the safety check does and does not send", () => {
 
   it("says Ask Health and Find patterns are told why there is no calorie target", async () => {
     const { DISCLOSURE_SENDS } = await import("../features/aiConsent");
-    const line = DISCLOSURE_SENDS.find((l) => l.includes("if your plan has no calorie target"))!;
+    const line = DISCLOSURE_SENDS.find((l) => l.includes("if your safety check answers rule out a calorie target"))!;
     expect(line).toContain("under 18, pregnant or recently postpartum, or have a heart condition");
     expectCopyRules(line);
   });
