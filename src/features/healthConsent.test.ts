@@ -15,6 +15,7 @@ vi.mock("../bridge/vfs", () => ({
       return fallback;
     }
   },
+  removeFile: async (path: string) => void files.delete(path),
   writeJsonOrThrow: async (path: string, value: unknown): Promise<void> => {
     if (heldWrites) await heldWrites;
     if (failWrites) throw new Error("vfs down");
