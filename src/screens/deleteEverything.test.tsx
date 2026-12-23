@@ -96,6 +96,21 @@ it("asks, then deletes the whole store and every file but the agreements", async
   expect(onDataCleared).toHaveBeenCalled();
 });
 
+it("the second tap of a double tap does not answer", async () => {
+  const press = (label: string) =>
+    act(async () => void row(label).querySelector(".reset-btn")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  for (const label of ["Delete everything", "Clear all history"]) {
+    await press(label);
+    await press(label);
+    await settle();
+    expect((stored().diary as unknown[]).length, label).toBe(1);
+  }
+  await act(async () => new Promise((r) => setTimeout(r, 520)));
+  await press("Clear all history");
+  await settle();
+  expect(stored().diary).toEqual([]);
+});
+
 it("deletes nothing when the answer is no", async () => {
   await tap("Delete everything");
   await tap("Delete everything", ".link-btn");
