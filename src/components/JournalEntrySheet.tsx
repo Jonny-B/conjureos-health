@@ -18,6 +18,7 @@ import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { removeSession } from "../features/exercise";
+import { shownAmount, storedQuantity } from "../features/servingUnits";
 import { flOzToMl, mlToFlOz } from "../features/water";
 import type { Profile } from "../types";
 import { useScrollLock } from "../hooks/useScrollLock";
@@ -91,7 +92,8 @@ export function JournalEntrySheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Food
-  const [qty, setQty] = useState<number | undefined>(1);
+  const [qty, setQty] = useState<number | undefined>(event.rawValue ?? 1);
+  const [qtyEdited, setQtyEdited] = useState(false);
   const [meal, setMeal] = useState<MealType>((event.meal as MealType) ?? "snacks");
   // Water — edited in the user's own units, converted on save.
   // Prefer the entry's TRUE stored value over the rounded display string; the
@@ -122,7 +124,7 @@ export function JournalEntrySheet({
       const repo = await getRepository();
       if (event.kind === "food") {
         await repo.updateDiaryEntry(event.id, {
-          ...(qty && qty > 0 ? { quantity: Math.round(qty * 100) / 100 } : {}),
+          ...(qtyEdited && qty && qty > 0 ? { quantity: storedQuantity(qty) } : {}),
           meal,
         });
       } else if (event.kind === "water") {
@@ -202,9 +204,12 @@ export function JournalEntrySheet({
                 <span>Servings</span>
                 <NumberField
                   className="qty-input"
-                  value={qty}
-                  onChange={setQty}
-                  min={0.1}
+                  value={qty === undefined ? undefined : shownAmount(qty)}
+                  onChange={(v) => {
+                    setQty(v);
+                    setQtyEdited(true);
+                  }}
+                  min={0.01}
                   max={99}
                   decimals={2}
                   aria-label="Servings"

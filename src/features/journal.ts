@@ -20,8 +20,9 @@ import type {
 } from "../types";
 import { getRepository } from "../data/repository";
 import { listCompletedWorkouts, type CompletedWorkout } from "./exercise";
-import { shiftDate } from "./diary";
+import { happenedAt, shiftDate } from "./diary";
 import { sleepMinutes } from "./sleep";
+import { fmtWeight } from "./units";
 import { fmtWater } from "./water";
 
 type Units = Profile["units"];
@@ -55,7 +56,8 @@ export interface JournalEvent {
    * rendering of it — water is stored in ml but shown in oz, and reading the
    * amount back off the display string cost 13ml on a 250ml entry every time
    * it was edited. The editor reads this instead, so a save writes what the
-   * user actually sees plus their change, not a re-derivation of it.
+   * user actually sees plus their change, not a re-derivation of it. For food
+   * it is the number of servings.
    */
   rawValue?: number;
 }
@@ -90,6 +92,11 @@ const ms = (iso: string): number => {
   const t = new Date(iso).getTime();
   return Number.isFinite(t) ? t : 0;
 };
+
+/** Where a record goes on its day: at the time it was made, or untimed when it
+ *  was added to the day later. */
+const placed = (loggedAt: string, date: string): { at: number; timed: boolean } =>
+  happenedAt(loggedAt, date) ? { at: ms(loggedAt), timed: true } : { at: dayStart(date), timed: false };
 
 /**
  * Assemble one day. Every source failure degrades to "nothing recorded" for
@@ -132,11 +139,11 @@ export async function loadDayJournal(date: string, units: Units = "metric"): Pro
     events.push({
       id: e.id,
       editable: true,
-      at: ms(e.loggedAt),
-      timed: true,
+      ...placed(e.loggedAt, date),
       kind: "food",
       label: e.food.name,
       detail: `${cal} cal`,
+      rawValue: e.quantity,
       meal: e.meal,
       ...(e.quantity !== 1 ? { note: `${e.quantity}× ${e.food.servingSize}` } : {}),
     });
@@ -147,8 +154,7 @@ export async function loadDayJournal(date: string, units: Units = "metric"): Pro
     events.push({
       id: w.id,
       editable: true,
-      at: ms(w.loggedAt),
-      timed: true,
+      ...placed(w.loggedAt, date),
       kind: "water",
       rawValue: w.ml,
       label: "Water",
@@ -160,8 +166,7 @@ export async function loadDayJournal(date: string, units: Units = "metric"): Pro
     events.push({
       id: s.id,
       editable: true,
-      at: ms(s.loggedAt),
-      timed: true,
+      ...placed(s.loggedAt, date),
       kind: "symptom",
       label: s.label,
       ...(s.severity ? { detail: `${s.severity}/5` } : {}),
@@ -212,7 +217,7 @@ export async function loadDayJournal(date: string, units: Units = "metric"): Pro
       timed: false,
       kind: "weight",
       label: "Weighed in",
-      detail: "",
+      detail: fmtWeight(weight.weightKg, units),
     });
   }
 
@@ -301,11 +306,13 @@ export function summarizeRange(
           // must be unambiguous regardless of the user's locale. Left to the
           // default, en-US renders "09:40 PM" — a mismatch with the sample
           // that promised "21:40" and a needless ambiguity for the model.
-          const t = new Date(s.at).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: false,
-          });
+          const at = s.timed
+            ? ` at ${new Date(s.at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false,
+              })}`
+            : "";
           // `detail` is the severity ("3/5") — a number the user picked from a
           // scale, and the most useful half of a symptom for pattern-finding.
           // `note` is the free-text field, and is held back unless opted in.
@@ -315,7 +322,7 @@ export function summarizeRange(
           // note that contains a comma from running into the next symptom.
           const severity = s.detail ? ` (${s.detail})` : "";
           const note = includeNotes && s.note ? ` (note: ${s.note})` : "";
-          return `${s.label} at ${t}${severity}${note}`;
+          return `${s.label}${at}${severity}${note}`;
         })
         .join(", ");
       bits.push(`symptoms: ${detail}`);

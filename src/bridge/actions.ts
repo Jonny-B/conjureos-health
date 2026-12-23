@@ -87,7 +87,7 @@ import type { FoodItem, Macros, MealType, Profile, WorkoutSession } from "../typ
 import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository, type Repository } from "../data/repository";
 import { parseMeal } from "../features/naturalLanguage";
-import { buildDayView, isAiEstimate, shiftDate, todayISO } from "../features/diary";
+import { buildDayView, happenedAt, isAiEstimate, shiftDate, todayISO } from "../features/diary";
 import {
   buildSleepEntry,
   formatSleep,
@@ -329,9 +329,10 @@ function clockOf(iso: string | undefined): string | undefined {
   return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
 }
 
-/** `{ time }` for a record with a readable timestamp, else nothing. */
-function timed(iso: string | undefined): { time?: string } {
-  const time = clockOf(iso);
+/** `{ time }` for a record with a readable timestamp, else nothing. Given the
+ *  record's date, one added to the day later has no time either. */
+function timed(iso: string | undefined, date?: string): { time?: string } {
+  const time = iso && date && !happenedAt(iso, date) ? undefined : clockOf(iso);
   return time ? { time } : {};
 }
 
@@ -952,7 +953,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
       kind: "food",
       id: e.id,
       label: e.food.name,
-      ...timed(e.loggedAt),
+      ...timed(e.loggedAt, date),
       meal: e.meal,
       quantity: e.quantity,
       servingSize: e.food.servingSize,
@@ -961,7 +962,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
     });
   }
   for (const w of water) {
-    entries.push({ kind: "water", id: w.id, label: "Water", ...timed(w.loggedAt), ml: w.ml });
+    entries.push({ kind: "water", id: w.id, label: "Water", ...timed(w.loggedAt, date), ml: w.ml });
   }
   for (const n of sleep) {
     entries.push({
@@ -978,7 +979,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
       kind: "symptom",
       id: s.id,
       label: s.label,
-      ...timed(s.loggedAt),
+      ...timed(s.loggedAt, date),
       ...(s.severity !== undefined ? { severity: s.severity } : {}),
     });
   }
@@ -990,7 +991,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
       kind: "workout",
       id: s.id,
       label: s.workoutName ?? "Workout",
-      ...timed(s.completedAt),
+      ...timed(s.completedAt, date),
       calories: s.caloriesBurned ?? 0,
       ...(s.durationSec ? { durationMin: Math.round(s.durationSec / 60) } : {}),
       origin,
@@ -1493,7 +1494,8 @@ interface WellbeingSymptom {
   label: string;
   /** 1-5, when the user picked one. */
   severity?: number;
-  /** HH:MM local, so "always in the evening" is answerable. */
+  /** HH:MM local, so "always in the evening" is answerable. 00:00 when no
+   *  time is known; callers rely on it being there. */
   at: string;
 }
 
@@ -1527,7 +1529,7 @@ async function wellbeingFor(date: string): Promise<WellbeingDay> {
     waterMl: water.reduce((sum, w) => sum + w.ml, 0),
     sleepMinutes: sleep.reduce((sum, n) => sum + sleepMinutes(n), 0),
     symptoms: symptoms.slice(0, 20).map((sym) => {
-      const out: WellbeingSymptom = { label: sym.label, at: clockOf(sym.loggedAt) ?? "00:00" };
+      const out: WellbeingSymptom = { label: sym.label, at: timed(sym.loggedAt, date).time ?? "00:00" };
       if (sym.severity !== undefined) out.severity = sym.severity;
       return out;
     }),

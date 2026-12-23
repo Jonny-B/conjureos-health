@@ -14,6 +14,14 @@ export function todayISO(d = new Date()): string {
   return `${y}-${m}-${day}`;
 }
 
+/**
+ * Whether a record's timestamp says when it happened. It is the moment the
+ * record was made, so one added to another day has no time of its own.
+ */
+export function happenedAt(timestamp: string, date: string): boolean {
+  return todayISO(new Date(timestamp)) === date;
+}
+
 /** Shift a YYYY-MM-DD date by whole days, returning a new YYYY-MM-DD. */
 export function shiftDate(dateISO: string, deltaDays: number): string {
   const [y, m, d] = dateISO.split("-").map(Number);

@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { COMMON_SYMPTOMS } from "../types";
+import { todayISO } from "../features/diary";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { useScrollLock } from "../hooks/useScrollLock";
@@ -115,7 +116,9 @@ export function SymptomSheet({
           </label>
 
           <div className="muted small">
-            Recorded at the current time, so it lands on your journal where it happened.
+            {date === todayISO()
+              ? "Recorded at the current time, so it lands on your journal where it happened."
+              : "Recorded for this day, without a time."}
             Notes stay on your device — the AI pattern-finder only sees them if you turn
             that on in Settings.
           </div>

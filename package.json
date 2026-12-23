@@ -1891,7 +1891,7 @@
                   },
                   "at": {
                     "type": "string",
-                    "description": "HH:MM local."
+                    "description": "HH:MM local. 00:00 when no time is known."
                   }
                 },
                 "required": [
@@ -1963,7 +1963,7 @@
                         },
                         "at": {
                           "type": "string",
-                          "description": "HH:MM local."
+                          "description": "HH:MM local. 00:00 when no time is known."
                         }
                       },
                       "required": [
