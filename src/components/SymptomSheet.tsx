@@ -118,7 +118,7 @@ export function SymptomSheet({
           <div className="muted small">
             {date === todayISO()
               ? "Recorded at the current time, so it lands on your journal where it happened."
-              : "Recorded for this day, without a time."}
+              : "Recorded for this day, without a time."}{" "}
             Your note is kept with your journal in your ConjureOS account. It goes to the AI
             only if you turn that on in Settings.
           </div>
