@@ -310,6 +310,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Whether what was just deleted here is gone from the account as well. */
+const reachedAccount = async (): Promise<boolean> =>
+  (await getRepository()).deletionsReachedAccount().catch(() => false);
+
 /**
  * One history row in "Reset health data". Destructive, so the button arms on
  * the first tap ("Tap to confirm") and disarms itself after a few seconds —
@@ -333,6 +337,8 @@ function ResetRow({
   onClear: () => Promise<string[]>;
 }) {
   const [left, setLeft] = useState<string[]>([]);
+  // Deleted here, and not in the account yet.
+  const [pending, setPending] = useState(false);
   const [state, setState] = useState<"idle" | "armed" | "busy" | "done">("idle");
 
   // Both transient states fall back to idle on their own: "armed" disarms if the
@@ -354,9 +360,11 @@ function ResetRow({
     setState("busy");
     onBusy(true);
     const failed = await onClear().catch(() => [label]);
+    const waits = !failed.length && !(await reachedAccount());
     onBusy(false);
     setLeft(failed);
-    setState(failed.length ? "idle" : "done"); // the effect above returns "done" to idle
+    setPending(waits);
+    setState(failed.length || waits ? "idle" : "done"); // the effect above returns "done" to idle
   };
 
   const verb = question ? "Delete" : "Clear";
@@ -369,6 +377,12 @@ function ResetRow({
         {left.length > 0 && state !== "busy" && (
           <div className="notice notice-error" role="alert">
             Could not delete: {left.join(", ")}. Try again.
+          </div>
+        )}
+        {pending && state !== "busy" && (
+          <div className="notice" role="status">
+            {question ? "Deleted" : "Cleared"} on this device. It leaves your account the next time Conjure Health is
+            open and online.
           </div>
         )}
         {state === "armed" && question && (

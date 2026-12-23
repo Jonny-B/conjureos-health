@@ -122,6 +122,39 @@ it("names what could not be deleted, and tries again", async () => {
   expect(await vfs.exists("custom-foods.json")).toBe(false);
 });
 
+it("says when it is not gone from the account yet, and that it will be (Health review 9)", async () => {
+  const write = vfs.write;
+  const spy = vi.spyOn(vfs, "write").mockImplementation(async (p, text) => {
+    if (p === "store.json") throw new Error("vfs.write timed out");
+    return write(p, text);
+  });
+  const there = await vfs.read("store.json");
+  for (const [label, did] of [["Water", "Cleared"], ["Delete everything", "Deleted"]] as const) {
+    await tap(label);
+    await tap(label);
+    expect(row(label).querySelector('[role="status"]')?.textContent).toBe(
+      `${did} on this device. It leaves your account the next time Conjure Health is open and online.`,
+    );
+    expect(row(label).querySelector(".reset-btn")!.textContent).toBe(did === "Cleared" ? "Clear" : "Delete");
+  }
+  expect(await vfs.read("store.json")).toBe(there);
+  // Opened again once it can be written.
+  spy.mockRestore();
+  __resetRepository();
+  await getRepository();
+  expect(JSON.parse(await vfs.read("store.json"))).toMatchObject({ profile: null, plan: null, diary: [], symptoms: [] });
+  await tap("Water");
+  await tap("Water");
+  expect(row("Water").textContent).toContain("Cleared ✓");
+  expect(row("Water").querySelector('[role="status"]')).toBeNull();
+  // Written, and not sent.
+  const offline = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await tap("Sleep");
+  await tap("Sleep");
+  expect(row("Sleep").textContent).toContain("Cleared on this device.");
+  offline.mockRestore();
+});
+
 it("does not say Cleared when a clear failed", async () => {
   vi.spyOn(vfs, "rm").mockRejectedValue(new Error("disk full"));
   await tap("Past plans");
