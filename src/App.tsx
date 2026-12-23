@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Goals, MealType, Plan, Profile } from "./types";
 import { DEFAULT_GOALS } from "./types";
+import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
 import { registerActions } from "./bridge/actions";
 import { onAgreementRequest } from "./bridge/agreement";
@@ -116,9 +117,10 @@ export function App() {
   );
 
   /**
-   * Re-read everything a reset can have changed. Bumping `nonce` alone only
-   * makes mounted screens refetch THEIR data — the plan lives in App state, so
-   * clearing it left the Plan tab rendering a plan that no longer existed.
+   * Re-read everything a reset, or another device, can have changed. Bumping
+   * `nonce` alone only makes mounted screens refetch THEIR data — the plan lives
+   * in App state, so clearing it left the Plan tab rendering a plan that no
+   * longer existed.
    */
   const onDataCleared = useCallback(async () => {
     const repo = await getRepository();
@@ -128,6 +130,9 @@ export function App() {
     setPlan(existingPlan);
     setNonce((n) => n + 1);
   }, []);
+
+  // What another device or tab saved, taken in while this one is open.
+  useEffect(() => onStoreArrived(() => void onDataCleared()), [onDataCleared]);
 
   useEffect(() => {
     let alive = true;
