@@ -197,7 +197,11 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
   const PLACEHOLDER_ACK = { acknowledged: false, acceptedAt: "" };
 
+  // One plan at a time: each is paid for (live finding L4).
+  const building = useRef(false);
   const runPreview = async (extraGoal = "") => {
+    if (building.current) return;
+    building.current = true;
     setPreviewLoading(true);
     setPreview(null);
     setNotBuilt(false);
@@ -213,6 +217,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
       setNotBuilt(true);
       setStep("inputs");
     } finally {
+      building.current = false;
       setPreviewLoading(false);
       setStage(null);
     }
@@ -262,6 +267,18 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     units: unitPref,
   });
 
+  /** Save once, however often the button is pressed. */
+  const saving = useRef(false);
+  const saveOnce = async (save: () => unknown) => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await save();
+    } finally {
+      saving.current = false;
+    }
+  };
+
   const start = () => {
     if (!preview) return;
     const plan: Plan = {
@@ -270,17 +287,19 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
       // 0 means "not tracking" — store it as absent rather than a zero target.
       ...(weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
-    onComplete(plan, buildBody());
+    void saveOnce(() => onComplete(plan, buildBody()));
   };
 
   /** Commit an in-place plan modification (edit mode, non-forking change). */
   const commitModify = () => {
-    onModify?.(buildBody(), {
-      endDate,
-      durationWeeks: weeksBetween(startDate, endDate),
-      weeklyExerciseDays,
-      safety: intake,
-    });
+    void saveOnce(() =>
+      onModify?.(buildBody(), {
+        endDate,
+        durationWeeks: weeksBetween(startDate, endDate),
+        weeklyExerciseDays,
+        safety: intake,
+      }),
+    );
   };
 
   return (

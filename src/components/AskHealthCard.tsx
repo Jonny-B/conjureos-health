@@ -41,9 +41,16 @@ export function AskHealthCard({ onAsk }: { onAsk: (question: string) => void }) 
    * Asking is cheap to retry, so this fails toward "ask again" rather than
    * caching a stale answer to "has the user agreed".
    */
+  const asking = useRef(false);
   const ask = (question: string) => {
+    // The second click of a double click finds the box emptied, and would ask
+    // the suggestion instead.
+    if (asking.current) return;
+    asking.current = true;
     void (async () => {
-      if (await hasAiJournalConsent()) onAsk(question);
+      const agreed = await hasAiJournalConsent();
+      asking.current = false;
+      if (agreed) onAsk(question);
       else setPending({ question, tries: 0 });
     })();
   };

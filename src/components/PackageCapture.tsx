@@ -90,10 +90,13 @@ export function PackageCapture({
     ai.withAgreement(() => void send());
   };
 
+  // One read at a time: each is paid for.
+  const reading = useRef(false);
   const send = async () => {
     const label = shots.label?.image;
     const front = shots.front?.image;
-    if (!label && !front) return;
+    if ((!label && !front) || reading.current) return;
+    reading.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -125,6 +128,7 @@ export function PackageCapture({
       // of the answer is handed back (features/aiGate.ts).
       setError(isAiNotAgreed(err) ? NOT_READ_WITHDRAWN : aiErrorMessage(err, "The estimator didn’t respond. Try again."));
     } finally {
+      reading.current = false;
       setBusy(false);
     }
   };
