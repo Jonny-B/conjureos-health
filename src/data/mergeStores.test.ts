@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Profile } from "../types";
-import { DEFAULT_PROFILE } from "../types";
+import type { DailyCheckoff, Plan, Profile } from "../types";
+import { DEFAULT_PROFILE, SAFETY_OUTLIVES_PLAN } from "../types";
 import type { StoreShape } from "./mockRepository";
 import {
   LISTS,
@@ -11,6 +11,7 @@ import {
   isEmptyStore,
   mergeStores,
   noteChanges,
+  removalsOf,
   sameStore,
   withNotes,
 } from "./mergeStores";
@@ -32,6 +33,26 @@ function change(store: StoreShape, now: number, fn: (s: StoreShape) => void): St
   return draft;
 }
 const drink = (id: string, at: number, ml = 250) => ({ id, date: iso(at).slice(0, 10), loggedAt: iso(at), ml });
+/** A plan with two workouts, `done` by id. */
+const plan = (id: string, done: Record<string, number> = {}, over: object = {}): Plan =>
+  ({
+    id, goals: [], createdAt: iso(T0 - 40 * DAY), ...over,
+    program: {
+      currentGroup: 1,
+      workouts: ["a", "b"].map((w) => ({ id: w, ...(done[w] ? { completedAt: iso(done[w]!) } : {}) })),
+      benchmarks: [{ id: "m", baseline: null, history: [] as object[] }],
+      ...(over as { program?: object }).program,
+    },
+  }) as unknown as Plan;
+const doneIn = (s: StoreShape) =>
+  ((s.plan as unknown as { program?: { workouts: { id: string; completedAt?: string }[] } } | null)?.program?.workouts ?? []).filter((w) => w.completedAt).map((w) => w.id);
+/** Both ways round, and once more: the same each time. */
+function merged(a: StoreShape, b: StoreShape): StoreShape {
+  const ab = mergeStores(a, b);
+  expect(mergeStores(b, a)).toEqual(ab);
+  for (const s of [a, b, ab]) expect(sameStore(mergeStores(ab, s), ab)).toBe(true);
+  return ab;
+}
 const ids = (s: StoreShape) => s.water.map((w) => w.id).sort();
 
 describe("mergeStores", () => {
@@ -48,7 +69,7 @@ describe("mergeStores", () => {
         const clock = now + [0, 4 * MIN, -3 * MIN][d]!;
         const id = `w${rnd(4)}`;
         const date = iso(T0 - rnd(3) * DAY).slice(0, 10);
-        const act = rnd(9);
+        const act = rnd(13);
         const store = devices[d]!;
         devices[d] =
           act < 3
@@ -60,8 +81,13 @@ describe("mergeStores", () => {
                   if (act === 3) s.water.push(drink(`n${round}-${step}`, clock));
                   if (act === 4) s.water = [...s.water.filter((w) => w.id !== id), drink(id, T0 - rnd(5) * DAY, rnd(900))];
                   if (act === 5) s.water = s.water.filter((w) => w.id !== id);
-                  if (act === 6) s.dayLogs[date] = { ...(s.dayLogs[date] ?? { date, goalsCompleted: [] }), [rnd(2) ? "weightKg" : "excludedWearableKeys"]: rnd(2) ? [`${rnd(9)}`] : rnd(90) } as never;
+                  if (act === 6) s.dayLogs[date] = { ...(s.dayLogs[date] ?? { date, goalsCompleted: [] }), ...(rnd(2) ? { weightKg: rnd(90) } : { excludedWearableKeys: [`${rnd(9)}`] }) } as never;
                   if (act === 7) rnd(3) ? (s.profile = { ...DEFAULT_PROFILE, heightCm: 150 + rnd(9) }) : clearRows(s, clock, "water");
+                  if (act === 9) s.profile = rnd(5) ? { ...(s.profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const }), units: rnd(2) ? "metric" : "imperial" } : null;
+                  if (act === 9 && s.profile && rnd(2)) s.profile = { ...s.profile, ...(rnd(2) ? { age: 20 + rnd(9), safety: { pregnant: !!rnd(2), answeredAt: iso(clock), ageGiven: true } } : { weightKg: 60 + rnd(9) }) } as Profile;
+                  if (act === 10) s.plan = rnd(4) ? plan(`p${rnd(3)}`, {}, { createdAt: iso(clock) }) : null;
+                  if (act === 11 && s.plan) s.plan = plan(s.plan.id, { [rnd(2) ? "a" : "b"]: rnd(3) && clock }, { createdAt: s.plan.createdAt, goalText: `${rnd(3)}` });
+                  if (act === 12) s.dayLogs[date] = { date, goalsCompleted: ["x", "y"].filter(() => rnd(2)), wearableKcalOverrides: rnd(2) ? { [`k${rnd(2)}`]: rnd(9) } : undefined };
                 });
       }
       const [a, b, c] = devices as [StoreShape, StoreShape, StoreShape];
@@ -88,6 +114,185 @@ describe("mergeStores", () => {
     expect(mergeStores(b, a)).toEqual(ab);
     for (const s of [a, b]) expect(sameStore(mergeStores(s, ab), ab)).toBe(true);
     expect(ab.dayLogs["2026-11-30"]).toMatchObject({ excludedWearableKeys: ["run"] });
+  });
+
+  it("a workout ticked in the old plan replaces neither the new plan nor brings back an ended one", () => {
+    const old = change(EMPTY, T0, (s) => (s.plan = plan("old")));
+    for (const next of [plan("new", {}, { createdAt: iso(T0 + MIN) }), null]) {
+      const laptop = change(old, T0 + MIN, (s) => (s.plan = next));
+      const phone = change(old, T0 + 30 * MIN, (s) => (s.plan = plan("old", { a: T0 + 30 * MIN })));
+      expect(merged(laptop, phone).plan?.id).toBe(next?.id);
+      // As the first version of these notes left it, and one from before them.
+      const first = (s: StoreShape): StoreShape => ({ ...s, sync: { ...s.sync!, planSet: undefined, ticks: undefined } });
+      expect(merged(first(laptop), first(phone)).plan?.id).toBe(next?.id);
+      expect(merged(laptop, { ...phone, sync: undefined, updatedAt: iso(T0 + DAY) }).plan?.id).toBe(next?.id);
+    }
+    // A plan started after another was ended is the later one, whatever the clocks say.
+    const ended = change(old, T0 + 9 * MIN, (s) => (s.plan = null));
+    const again = change(ended, T0, (s) => (s.plan = plan("new", {}, { createdAt: iso(T0) })));
+    expect(merged(ended, again).plan?.id).toBe("new");
+  });
+
+  it("workouts ticked in one plan on two devices are both ticked, and what else changed later stands", () => {
+    const both = change(EMPTY, T0, (s) => (s.plan = plan("p", { b: T0 })));
+    const phone = change(both, T0 + MIN, (s) => (s.plan = plan("p", { a: T0 + MIN, b: T0 })));
+    const laptop = change(both, T0 + 2 * MIN, (s) => (s.plan = plan("p", {}, { goalText: "gently" })));
+    const all = merged(phone, laptop);
+    expect(doneIn(all)).toEqual(["a"]); // and b, unticked since, is not
+    expect(all.plan?.goalText).toBe("gently");
+    // One from before these notes knows of no untick: a tick is kept.
+    const before = (s: StoreShape, at: number): StoreShape => ({ ...s, sync: undefined, updatedAt: iso(at) });
+    expect(doneIn(merged(before(phone, T0 + MIN), before(laptop, T0 + 2 * MIN)))).toEqual(["a", "b"]);
+  });
+
+  it("a test measured on each of two devices is in the plan's history from both", () => {
+    const measured = (value: number, at: number) => (s: StoreShape) =>
+      void (s.plan = plan("p", {}, { program: { benchmarks: [{ id: "m", baseline: value, measuredAt: iso(at), history: [{ value, at: iso(at), sessionId: `s${value}` }] }] } }));
+    const both = change(EMPTY, T0, (s) => (s.plan = plan("p")));
+    const all = merged(change(both, T0 + MIN, measured(10, T0 + MIN)), change(both, T0 + 2 * MIN, measured(12, T0 + 2 * MIN)));
+    const m = (all.plan as unknown as { program: { benchmarks: { history: { value: number }[] }[] } }).program.benchmarks[0]!;
+    expect(m.history.map((h) => h.value)).toEqual([10, 12]);
+  });
+
+  it("each fact of a day is as it was last changed, also when the other device changed another later", () => {
+    const date = iso(T0).slice(0, 10);
+    const day = (s: StoreShape, at: number, over: Partial<DailyCheckoff>) =>
+      change(s, at, (d) => (d.dayLogs[date] = { ...(d.dayLogs[date] ?? { date, goalsCompleted: [] }), ...over }));
+    const both = day(EMPTY, T0, { goalsCompleted: ["walk"], wearableKcalOverrides: { walk: 100 }, excludedWearableKeys: ["ride"] });
+    const phone = day(both, T0 + MIN, { wearableKcalOverrides: { walk: 100, run: 300 }, excludedWearableKeys: [], goalsCompleted: ["walk", "eat"] });
+    const laptop = day(both, T0 + 2 * MIN, { excludedWearableKeys: ["ride", "swim"], goalsCompleted: [], weightKg: 80 });
+    const last = { date, goalsCompleted: ["eat"], wearableKcalOverrides: { run: 300, walk: 100 }, excludedWearableKeys: ["swim"], weightKg: 80 };
+    expect(merged(phone, laptop).dayLogs[date]).toEqual(last);
+    // A clear takes them all, and only what was made after it stays.
+    const cleared = change(both, T0 + 90 * MIN, (s) => clearRows(s, T0 + 90 * MIN, "dayLogs"));
+    expect(merged(cleared, laptop).dayLogs).toEqual({});
+    const after = day(laptop, T0 + 91 * MIN, { goalsCompleted: ["sleep"] });
+    expect(merged(cleared, after).dayLogs[date]).toEqual({ date, goalsCompleted: ["sleep"] });
+  });
+
+  it("a choice of units stands by itself, and never brings body numbers with it", () => {
+    const mine: Profile = { ...DEFAULT_PROFILE, sex: "male", age: 52, heightCm: 183, weightKg: 91 };
+    const account = change(EMPTY, T0, (s) => (s.profile = mine));
+    for (const mark of [{ placeholderStats: true as const }, {}]) {
+      // A new device, asked before the account's file is there.
+      const fresh = change(EMPTY, T0 + DAY, (s) => (s.profile = { ...DEFAULT_PROFILE, ...mark, units: "imperial" }));
+      expect(merged(account, fresh).profile).toEqual({ ...mine, units: "imperial" });
+      // As the first version of these notes dated it: the whole profile at once.
+      const first = { ...fresh, sync: { ...fresh.sync!, changed: { profile: iso(T0 + DAY) } } };
+      expect(merged(account, first).profile).toEqual({ ...mine, units: "imperial" });
+      // Nor when the account's was saved by an app without notes.
+      expect(merged({ ...account, sync: undefined, updatedAt: iso(T0) }, fresh).profile).toEqual({ ...mine, units: "imperial" });
+    }
+    const other = change(account, T0 + DAY, (s) => (s.profile = { ...mine, units: "imperial" }));
+    const heavier = change(account, T0 + 2 * DAY, (s) => (s.profile = { ...mine, weightKg: 93 }));
+    expect(merged(other, heavier).profile).toEqual({ ...mine, weightKg: 93, units: "imperial" });
+    // One that only says metric because it is new does not undo a choice.
+    const plain = change(EMPTY, T0 + 3 * DAY, (s) => (s.profile = { ...DEFAULT_PROFILE, placeholderStats: true }));
+    expect(merged(other, plain).profile?.units).toBe("imperial");
+  });
+
+  it("keeps what was given on a profile without body numbers, unless the real one says it", () => {
+    const mine: Profile = { ...DEFAULT_PROFILE, sex: "male", age: 52, heightCm: 183, weightKg: 91 };
+    const blank = { ...DEFAULT_PROFILE, placeholderStats: true as const };
+    const account = change(EMPTY, T0, (s) => (s.profile = mine));
+    const fresh = change(EMPTY, T0 + MIN, (s) => (s.profile = { ...blank, age: 45, goalWeightKg: 80, setup: { completedSteps: ["goal"] } } as Profile));
+    expect(merged(account, fresh).profile).toEqual({ ...mine, goalWeightKg: 80, setup: { completedSteps: ["goal"] } });
+    expect(merged(change(account, T0 + DAY, (s) => (s.profile = { ...mine, goalWeightKg: 85 })), fresh).profile?.goalWeightKg).toBe(85);
+    // Numbers that were given and happen to be the ones an app starts with.
+    const average = { ...DEFAULT_PROFILE, placeholderStats: false } as unknown as Profile;
+    expect(merged(account, change(EMPTY, T0 + MIN, (s) => (s.profile = average))).profile).toEqual(average);
+    // Two without: the later one, with what only the other was told.
+    const other = change(EMPTY, T0 + 2 * MIN, (s) => (s.profile = { ...blank, goalWeightKg: 70 }));
+    expect(merged(fresh, other).profile).toEqual({ ...blank, age: 45, goalWeightKg: 70, setup: { completedSteps: ["goal"] } });
+  });
+
+  it("the safety answers are the last ones given, with their age and sex, whatever else changed since", () => {
+    type Answered = Omit<Profile, "safety"> & { safety?: { pregnant: boolean; answeredAt: string; ageGiven?: true; sexGiven?: true } };
+    const told = (at: number, over: object = {}) => ({ pregnant: true, answeredAt: iso(at), ageGiven: true as const, ...over });
+    const mine = { ...DEFAULT_PROFILE, age: 52, sex: "male", heightCm: 183, weightKg: 91 } as Answered;
+    const blank = { ...DEFAULT_PROFILE, placeholderStats: true } as Answered;
+    const save = (s: StoreShape, at: number, profile: Answered) => change(s, at, (d) => (d.profile = profile as Profile));
+    const both = save(EMPTY, T0, mine);
+    // Answered here; there, without having heard, only the units and a weight.
+    const asked = save(both, T0 + MIN, { ...mine, age: 33, sex: "female", safety: told(T0 + MIN) });
+    const heavier = save(both, T0 + DAY, { ...mine, weightKg: 93, units: "imperial" });
+    expect(merged(asked, heavier).profile).toEqual({ ...mine, weightKg: 93, units: "imperial", age: 33, sex: "female", safety: told(T0 + MIN) });
+    // Later answers there, though the profile here changed last.
+    const again = save(heavier, T0 + DAY, { ...mine, age: 34, safety: told(T0 + DAY, { pregnant: false }) });
+    const since = save(asked, T0 + 2 * DAY, { ...(asked.profile as Answered), weightKg: 88 });
+    expect(merged(since, again).profile).toMatchObject({ weightKg: 88, age: 34, sex: "male", safety: { pregnant: false } });
+    // Given on a new device, before the account's file: with the units chosen
+    // there, and the body numbers of the account. The sex was not asked.
+    const fresh = save(save(EMPTY, T0 + DAY, { ...blank, units: "imperial" }), T0 + DAY + 1, { ...blank, units: "imperial", age: 41, safety: told(T0 + DAY + 1) });
+    const all = { ...mine, units: "imperial", age: 41, safety: told(T0 + DAY + 1) };
+    expect(merged(fresh, both).profile).toEqual(all);
+    expect(merged(fresh, asked).profile).toEqual({ ...all, sex: "female" });
+    // Older ones there do not come back over later ones on the account.
+    expect(merged(fresh, save(both, T0 + 2 * DAY, { ...mine, safety: told(T0 + 2 * DAY, { pregnant: false }) })).profile).toMatchObject({ age: 52, units: "imperial", safety: { pregnant: false } });
+    // A new device that only chose units takes nothing away.
+    expect(merged(asked, save(EMPTY, T0 + DAY, { ...blank, units: "imperial" })).profile).toEqual({ ...asked.profile, units: "imperial" });
+    // Nor do they outlive a profile that was deleted.
+    expect(merged(asked, change(both, T0 + DAY, (s) => (s.profile = null))).profile).toBeNull();
+  });
+
+  it.runIf(SAFETY_OUTLIVES_PLAN)("the safety answers on a plan that an older version ended are kept with the profile", () => {
+    const answers = { pregnant: true, ageBand: "18_39" };
+    const both = change(EMPTY, T0, (s) => {
+      s.plan = plan("p", {}, { safety: answers });
+      s.profile = { ...DEFAULT_PROFILE, weightKg: 91 };
+    });
+    const ended = change(both, T0 + MIN, (s) => (s.plan = null));
+    const kept = { ...answers, answeredAt: both.plan!.createdAt };
+    expect(merged(both, ended)).toMatchObject({ plan: null, profile: { weightKg: 91, safety: kept } });
+    expect(merged(both, { ...ended, sync: { ...ended.sync!, changed: { ...ended.sync!.changed, profile: iso(T0 + DAY) } } }).profile).toMatchObject({ safety: kept });
+    // Not over later ones, and not when everything was deleted.
+    const later = change(both, T0 + MIN, (s) => {
+      s.plan = null;
+      s.profile = { ...s.profile!, safety: { ...answers, pregnant: false, answeredAt: iso(T0) } } as unknown as Profile;
+    });
+    expect(merged(both, later).profile).toMatchObject({ safety: { pregnant: false } });
+    const gone = change(ended, T0 + DAY, (s) => (s.profile = null));
+    const units = change(gone, T0 + 2 * DAY, (s) => (s.profile = { ...DEFAULT_PROFILE, units: "imperial" }));
+    for (const s of [gone, units]) expect((merged(both, s).profile as { safety?: object } | null)?.safety).toBeUndefined();
+  });
+
+  it("a profile that was cleared stays cleared, also over a new device's units, until one is given again", () => {
+    const account = change(EMPTY, T0, (s) => (s.profile = { ...DEFAULT_PROFILE, weightKg: 91 }));
+    const cleared = change(account, T0 + 2 * DAY, (s) => (s.profile = null));
+    const fresh = change(EMPTY, T0 + DAY, (s) => (s.profile = { ...DEFAULT_PROFILE, placeholderStats: true, units: "imperial" }));
+    for (const other of [account, fresh, mergeStores(account, fresh)]) expect(merged(cleared, other).profile).toBeNull();
+    const again = change(cleared, T0 + 3 * DAY, (s) => (s.profile = { ...DEFAULT_PROFILE, placeholderStats: true, units: "imperial" }));
+    expect(merged(again, account).profile).toMatchObject({ weightKg: 70, units: "imperial" });
+  });
+
+  it("an entry edited elsewhere just before a clear goes with it; one made just after it stays", () => {
+    const both = change(EMPTY, T0, (s) => void s.water.push(drink("a", T0)));
+    const cleared = change(both, T0 + DAY, (s) => clearRows(s, T0 + DAY, "water"));
+    const edited = change(both, T0 + DAY - MIN, (s) => (s.water[0] = { ...s.water[0]!, ml: 9 }));
+    expect(ids(merged(cleared, edited))).toEqual([]);
+    const after = change(both, T0 + DAY + MIN, (s) => (s.water[0] = { ...s.water[0]!, ml: 9 }));
+    expect(ids(merged(cleared, after))).toEqual(["a"]);
+    // A clock three minutes behind: made after the clear, dated before it.
+    const slow = change(both, T0 + DAY - 3 * MIN, (s) => void s.water.push(drink("b", T0 + DAY - 3 * MIN)));
+    expect(ids(merged(cleared, slow))).toEqual(["b"]);
+  });
+
+  it("removals alone take out what was deleted, cleared or ended, and bring nothing", () => {
+    const both = change(EMPTY, T0, (s) => {
+      s.water.push(drink("a", T0), drink("b", T0));
+      s.diary = [{ id: "d", date: iso(T0).slice(0, 10), loggedAt: iso(T0) }] as never;
+      s.plan = plan("p");
+      s.profile = { ...DEFAULT_PROFILE, weightKg: 91 };
+    });
+    const here = change(change(both, T0 + DAY, (s) => {
+      clearRows(s, T0 + DAY, "diary");
+      s.water = s.water.filter((w) => w.id !== "a");
+      s.plan = null;
+    }), T0 + DAY + MIN, (s) => void s.water.push(drink("c", T0 + DAY + MIN)));
+    const theirs = change(both, T0 + MIN, (s) => void s.water.push(drink("e", T0 + MIN)));
+    const left = merged(theirs, removalsOf(here));
+    expect([ids(left), left.diary, left.plan, left.profile?.weightKg]).toEqual([["b", "e"], [], null, 91]);
+    expect(isEmptyStore(removalsOf(change(EMPTY, T0, (s) => void s.water.push(drink("a", T0)))))).toBe(true);
   });
 
   it("does not change either copy it was given", () => {

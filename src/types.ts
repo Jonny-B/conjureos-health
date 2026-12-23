@@ -322,6 +322,10 @@ export const DEFAULT_PROFILE: Profile = {
   units: "metric",
 };
 
+/** The safety check answers are kept with the profile when their plan goes. Not
+ *  so in Conjure Fitness, and data/mergeStores.ts is the same file there. */
+export const SAFETY_OUTLIVES_PLAN = true;
+
 // ── Weight (scaffolded slice) ────────────────────────────────────────
 
 /** One weigh-in. At most one per calendar day — a second write for the same
