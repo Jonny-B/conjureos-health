@@ -161,6 +161,9 @@ const USDA_KCAL = "usda";
  */
 export function offerAgain(food: FoodItem): FoodItem | null {
   if (food.source !== "usda" || food.provenance?.sourceTag === USDA_KCAL) return food;
+  // Alcohol's calories are in none of the three macros, so a right figure and a
+  // kJ one cannot be told apart. A new search gives the right one.
+  if (/^(alcoholic|vanilla extract)/i.test(food.name)) return null;
   const { calories } = food.perServing;
   const expected = fromMacros(food.perServing);
   const withCalories = (n: number): FoodItem => ({

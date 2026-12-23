@@ -180,6 +180,13 @@ describe("a USDA food offered again from the diary (bug hunt D8 H1)", () => {
     expect(offerAgain(old(0, 0, 0, 0))).toBeNull();
   });
 
+  // Health review 7: right figures that look like kJ, because no macro holds them.
+  it("does not guess at alcohol, whose calories are in none of the macros", () => {
+    for (const [name, calories, carbs] of [["Alcoholic Beverage", 85, 3], ["Alcoholic Beverage", 231, 0], ["Vanilla extract", 288, 13], ["Alcoholic Beverage", 0, 3]] as const) {
+      expect(offerAgain({ ...old(calories, 0, carbs, 0), name })).toBeNull();
+    }
+  });
+
   it("trusts foods read since, and other people's foods", async () => {
     const wine = await one({ foodNutrients: [n("Energy", "KCAL", 83), ...macroRows(0.1, 2.7, 0)] });
     expect(offerAgain(wine)).toBe(wine);
