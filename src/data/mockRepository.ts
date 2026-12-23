@@ -528,7 +528,7 @@ export class MockRepository implements Repository {
     if (file !== "missing") this.missing = null;
     if (file === "failed") return false;
     if (this.held) {
-      if (theirs) await this.takeOut(theirs);
+      if (this.removals && !damaged) await this.takeOut(file === "missing" ? null : file.text);
       return false;
     }
     if (file === "missing") {
@@ -614,12 +614,22 @@ export class MockRepository implements Repository {
     }
   }
 
-  /** Without the agreement: take out of the file what the person deleted. */
-  private async takeOut(theirs: StoreShape): Promise<void> {
-    const left = mergeStores(theirs, removalsOf(this.store));
+  /** Without the agreement: take what the person deleted out of the file, and out
+   *  of what was put beside it. */
+  private async takeOut(file: string | null): Promise<void> {
+    const gone = removalsOf(this.store);
+    const from = async (path: string, text: string) => {
+      const was = parseStore(text);
+      // One from before the merge is left alone (see `lookNow`).
+      if (!was || (path !== STORE_PATH && !was.sync)) return;
+      const left = mergeStores(was, gone);
+      if (!sameStore(left, was)) await vfs.write(path, JSON.stringify(left));
+    };
     try {
-      if (!sameStore(left, theirs)) await vfs.write(STORE_PATH, JSON.stringify(left));
-      this.removals = false;
+      if (file !== null) await from(STORE_PATH, file);
+      for (const name of await vfs.ls("")) if (CONFLICT_COPY.test(name)) await from(name, await vfs.read(name));
+      // One still on its way has to go through this as well.
+      if (file !== null || this.noneComing()) this.removals = false;
     } catch {
       /* the next look tries again */
     }

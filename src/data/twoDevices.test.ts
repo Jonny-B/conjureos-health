@@ -742,6 +742,29 @@ describe("the agreement to keep health data", () => {
     await desk.hear("focus");
     expect(await names(desk)).toEqual([]);
   });
+
+  it("what is deleted after it was withdrawn leaves the account at once", async () => {
+    await bothOpen();
+    phone.agreed = false;
+    await phone.on((r) => r.clearDiary());
+    expect(JSON.parse(phone.files.get("store.json")!).diary).toEqual([]);
+    expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(true);
+  });
+
+  it("and leaves what this device had put there before there was a file", async () => {
+    await phone.open();
+    await phone.on(log("Eggs"));
+    const [aside] = [...phone.files.keys()];
+    expect(JSON.parse(phone.files.get(aside!)!).diary).toHaveLength(1);
+    phone.agreed = false;
+    await phone.on((r) => r.clearDiary());
+    expect(JSON.parse(phone.files.get(aside!)!).diary).toEqual([]);
+    // A file may still be on its way, and is not left out when it comes.
+    expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(false);
+    await phone.stay(3 * MIN);
+    expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(true);
+    expect([...phone.files.keys()]).toEqual([aside]);
+  });
 });
 
 describe("whether what was deleted has left the account", () => {
