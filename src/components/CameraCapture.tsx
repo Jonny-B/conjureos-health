@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatImage } from "../bridge/ai";
+import { drawJpeg, PHOTO_NOT_READ, shrinkPhoto } from "../features/photo";
 import { CameraIcon } from "./icons";
 
 /**
@@ -15,10 +16,7 @@ import { CameraIcon } from "./icons";
  * desktop / when the user would rather pick an existing photo.
  */
 
-type MediaType = ChatImage["mediaType"];
-const ACCEPTED: ReadonlyArray<MediaType> = ["image/jpeg", "image/png", "image/webp"];
-
-async function blobToChatImage(blob: Blob): Promise<ChatImage> {
+async function jpegToChatImage(blob: Blob): Promise<ChatImage> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   // Chunked base64 so large photos don't blow the call stack via apply().
   let binary = "";
@@ -26,8 +24,7 @@ async function blobToChatImage(blob: Blob): Promise<ChatImage> {
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)));
   }
-  const mediaType = (ACCEPTED.includes(blob.type as MediaType) ? blob.type : "image/jpeg") as MediaType;
-  return { mediaType, data: btoa(binary) };
+  return { mediaType: "image/jpeg", data: btoa(binary) };
 }
 
 /**
@@ -54,6 +51,8 @@ export function CameraCapture({
     supported ? "starting" : "fallback",
   );
   const [busy, setBusy] = useState(false);
+  // The last file picked could not be opened as a picture.
+  const [notRead, setNotRead] = useState(false);
 
   useEffect(() => {
     if (!supported) return;
@@ -114,40 +113,47 @@ export function CameraCapture({
         cropH = Math.round(vW / dispAspect);
         cropY = Math.round((vH - cropH) / 2);
       }
-      const canvas = document.createElement("canvas");
-      canvas.width = cropW;
-      canvas.height = cropH;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
+      const blob = await drawJpeg(video, { x: cropX, y: cropY, w: cropW, h: cropH });
+      if (!blob) {
         setStatus("fallback");
         return;
       }
-      ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-      const blob = await new Promise<Blob | null>((res) =>
-        canvas.toBlob(res, "image/jpeg", 0.9),
-      );
-      if (!blob) return;
-      const image = await blobToChatImage(blob);
+      const image = await jpegToChatImage(blob);
       onCapture(image, URL.createObjectURL(blob));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleFile = async (file: File | undefined) => {
+  const handleFile = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
     if (!file) return;
+    // So that picking the same file again is a new pick.
+    input.value = "";
     setBusy(true);
+    setNotRead(false);
     try {
-      const image = await blobToChatImage(file);
-      onCapture(image, URL.createObjectURL(file));
+      const blob = await shrinkPhoto(file);
+      if (!blob) {
+        setNotRead(true);
+        return;
+      }
+      onCapture(await jpegToChatImage(blob), URL.createObjectURL(blob));
     } finally {
       setBusy(false);
     }
   };
 
+  const problem = notRead && (
+    <div className="notice notice-error" role="alert">
+      {PHOTO_NOT_READ}
+    </div>
+  );
+
   if (status === "fallback") {
     return (
       <div className="camera-capture fallback">
+        {problem}
         <div className="camera-fallback-note">
           Live camera isn’t available here. Take or choose a photo instead.
         </div>
@@ -158,7 +164,7 @@ export function CameraCapture({
             accept="image/jpeg,image/png,image/webp"
             capture="environment"
             className="visually-hidden"
-            onChange={(e) => handleFile(e.target.files?.[0])}
+            onChange={(e) => void handleFile(e.target)}
           />
         </label>
         <label className="btn block">
@@ -167,7 +173,7 @@ export function CameraCapture({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             className="visually-hidden"
-            onChange={(e) => handleFile(e.target.files?.[0])}
+            onChange={(e) => void handleFile(e.target)}
           />
         </label>
         {guide && <div className="muted small">{guide}</div>}
@@ -177,6 +183,7 @@ export function CameraCapture({
 
   return (
     <div className="camera-capture">
+      {problem}
       <div className="camera-stage">
         <video ref={videoRef} className="camera-video" muted playsInline />
         <div className="camera-frame" aria-hidden />
@@ -191,7 +198,7 @@ export function CameraCapture({
               type="file"
               accept="image/jpeg,image/png,image/webp"
               className="visually-hidden"
-              onChange={(e) => handleFile(e.target.files?.[0])}
+              onChange={(e) => void handleFile(e.target)}
             />
           </label>
           <button
