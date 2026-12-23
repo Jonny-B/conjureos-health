@@ -725,6 +725,16 @@ describe("findFood", () => {
     );
   });
 
+  it("leaves out a food whose calories nobody knows, rather than calling it 0 (bug hunt D8 H1)", async () => {
+    const blank = { ...food("Mystery", 0, { source: "usda" }), caloriesUnknown: true };
+    searchFoods.mockResolvedValueOnce({ foods: [blank, food("Rolled oats", 150, { source: "usda" })], unanswered: [] });
+    const some = (await call("findFood", { query: "oatmeal" })) as { foods: { name: string }[] };
+    expect(some.foods.map((f) => f.name)).toEqual(["Rolled oats"]);
+    searchFoods.mockResolvedValueOnce({ foods: [blank], unanswered: [] });
+    const none = (await call("findFood", { query: "oatmeal" })) as { value: string };
+    expect(none.value).toBe('Calories are not known for what was found for "oatmeal"');
+  });
+
   it("refuses a malformed barcode, or both inputs at once", async () => {
     await expect(call("findFood", { barcode: "abc" })).rejects.toThrow(/6 to 14 digits/);
     await expect(call("findFood", { barcode: "12345678", query: "oats" })).rejects.toThrow(/not both/);

@@ -1084,16 +1084,16 @@ function FoodResultList({
     <ul className="food-results">
       {foods.map((f, i) => (
         <li key={`${f.source}-${f.id}-${i}`}>
-          <button className="food-result" onClick={() => onPick(f)}>
+          <button className="food-result" disabled={f.caloriesUnknown} onClick={() => onPick(f)}>
             <div className="entry-main">
               <div className="entry-name">{f.name}</div>
               <div className="entry-sub">
-                {f.servingSize}
+                {f.caloriesUnknown ? "calories not known" : f.servingSize}
                 {f.brand ? ` · ${f.brand}` : ""} ·{" "}
                 {f.source === "usda" ? "USDA" : f.source === "custom" ? "Yours" : "OFF"}
               </div>
             </div>
-            <div className="entry-cal">{f.perServing.calories}</div>
+            <div className="entry-cal">{f.caloriesUnknown ? "–" : f.perServing.calories}</div>
           </button>
         </li>
       ))}

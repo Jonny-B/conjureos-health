@@ -82,4 +82,21 @@ describe("recentFoodsForMeal", () => {
     const out = await recentFoodsForMeal("lunch", { limit: 2 });
     expect(out.map((r) => r.food.name)).toEqual(["C", "B"]);
   });
+
+  // Bug hunt D8 H1: foods saved with kilojoules as calories.
+  it("offers an old USDA food with its calories put right, and leaves out one it cannot check", async () => {
+    const usda = (name: string, calories: number, carbs: number): FoodItem => ({
+      ...food(name, calories),
+      source: "usda",
+      perServing: { calories, protein: 1, carbs, fat: 0 },
+    });
+    byDate[today] = [
+      entry(today, "lunch", usda("Bananas", 371, 23), 1, "2026-07-16T11:00:00Z"),
+      entry(today, "lunch", usda("Mystery", 5000, 2), 1, "2026-07-16T12:00:00Z"),
+    ];
+    const out = await recentFoodsForMeal("lunch");
+    expect(out.map((r) => [r.food.name, r.food.perServing.calories])).toEqual([["Bananas", 89]]);
+    // The diary's own copy is left as it was.
+    expect(byDate[today][0]!.food.perServing.calories).toBe(371);
+  });
 });

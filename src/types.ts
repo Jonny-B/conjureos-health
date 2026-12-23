@@ -78,6 +78,9 @@ export interface FoodItem {
   barcode?: string;
   /** Nutrition for exactly one `servingSize`. */
   perServing: Macros;
+  /** The source gives no calories and too little to work them out, so
+   *  `perServing.calories` is not a figure. Shown in a search, never logged. */
+  caloriesUnknown?: true;
   micros?: Micros;
   /** Human label for one serving, e.g. "1 cup (240 g)" or "100 g". */
   servingSize: string;

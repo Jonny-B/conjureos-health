@@ -961,6 +961,11 @@ body {
 .food-result:disabled {
   opacity: 0.5;
 }
+/* The end of a food's name ("raw", "cooked") is what tells it apart. */
+.food-result .entry-name,
+.history-item .entry-name {
+  white-space: normal;
+}
 .parsed-list {
   list-style: none;
   margin: 0;

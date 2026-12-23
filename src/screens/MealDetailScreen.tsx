@@ -512,7 +512,7 @@ function EntryEditModal({
     setError(null);
     const food: FoodItem = {
       ...entry.food,
-      name: trimmed.slice(0, 80),
+      name: trimmed.slice(0, 200),
       servingSize: serving.trim() || entry.food.servingSize,
       ...(servingGrams ? { servingGrams: Math.round(servingGrams * 10) / 10 } : {}),
       perServing: {

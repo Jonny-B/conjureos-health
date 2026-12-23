@@ -17,6 +17,7 @@
 import type { DiaryEntry, FoodItem, MealType } from "../types";
 import { getRepository } from "../data/repository";
 import { shiftDate, todayISO } from "./diary";
+import { offerAgain } from "./foods/usda";
 
 /** A food the user logged recently, with the quantity they last used — so
  *  re-logging it is one tap with their portion already filled in. */
@@ -81,7 +82,10 @@ export async function recentFoodsForMeal(
 
   const seen = new Set<string>();
   const out: RecentFood[] = [];
-  for (const e of entries) {
+  for (const logged of entries) {
+    const food = offerAgain(logged.food);
+    if (!food) continue;
+    const e = { ...logged, food };
     const sig = signature(e);
     if (seen.has(sig)) continue;
     seen.add(sig);

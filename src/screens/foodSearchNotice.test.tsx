@@ -118,4 +118,16 @@ describe("Add food search", () => {
     expect(container.textContent).toContain("Open Food Facts did not answer. Try again in a minute, or add it yourself.");
     expect(container.textContent).not.toContain("No matches");
   });
+
+  it("says when a food's calories are not known, and does not let it be picked (bug hunt D8 H1)", async () => {
+    searchFoods.mockResolvedValue({
+      foods: [{ ...oats, source: "usda", perServing: { ...oats.perServing, calories: 0 }, caloriesUnknown: true }],
+      unanswered: [],
+    });
+    await searchFor("oats");
+    const row = container.querySelector<HTMLButtonElement>(".food-result")!;
+    expect(row.textContent).toContain("calories not known");
+    expect(row.querySelector(".entry-cal")?.textContent).toBe("–");
+    expect(row.disabled).toBe(true);
+  });
 });

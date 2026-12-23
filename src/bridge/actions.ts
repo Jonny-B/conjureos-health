@@ -1141,7 +1141,9 @@ async function findFood(raw?: unknown): Promise<{ foods: FoundFood[]; value: str
   if (found.length === 0 && missing) {
     throw new Error(`${missing} did not answer, so the search for ${asked} could not finish. Try again in a minute.`);
   }
-  const foods: FoundFood[] = found.map((f) => ({
+  // A food whose calories nobody knows is left out rather than passed on as 0.
+  const priced = found.filter((f) => !f.caloriesUnknown);
+  const foods: FoundFood[] = priced.map((f) => ({
     name: f.name,
     ...(f.brand ? { brand: f.brand } : {}),
     servingSize: f.servingSize,
@@ -1156,7 +1158,9 @@ async function findFood(raw?: unknown): Promise<{ foods: FoundFood[]; value: str
     value: top
       ? `${top.brand ? `${top.brand} ` : ""}${top.name}: ${cal(top.calories)} per ${top.servingSize} (from ${SOURCE_NAMES[top.source]})` +
         (missing ? `. ${missing} did not answer, so some foods may be missing.` : "")
-      : `No food found for ${asked}`,
+      : found.length > 0
+        ? `Calories are not known for what was found for ${asked}`
+        : `No food found for ${asked}`,
   };
 }
 
