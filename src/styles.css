@@ -1309,6 +1309,7 @@ body {
 }
 .qty-input {
   flex: 1;
+  min-width: 0;
   text-align: center;
   background: var(--bg-2);
   border: 1px solid var(--line);

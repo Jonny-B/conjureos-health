@@ -1,31 +1,23 @@
 /**
  * Mock data layer — the default backend.
  *
- * Holds everything in memory and persists it two ways:
+ * Holds everything in memory and keeps it in two places:
  *
- *  1. **`localStorage` (authoritative).** The device-local source of truth.
- *     Each app runs on its own origin (desktop `<slug>.conjureos.app`, mobile
- *     `<slug>.mobile.conjureos.app`), so this is app-private and survives an
- *     iframe/WebView reload — AND it is NOT part of ConjureOS cloud file-sync.
- *     That last property is the whole point: a value you entered on a device
- *     can never be silently reverted by a stale cloud pull, nor by another
- *     open surface blind-flushing its own stale copy of the store.
+ *  1. **`localStorage`.** This device's own copy, written first and at once, so
+ *     a change is safe here whatever the file does. Each app runs on its own
+ *     origin (desktop `<slug>.conjureos.app`, mobile
+ *     `<slug>.mobile.conjureos.app`), so it is app-private, survives a reload,
+ *     and is not part of ConjureOS's file sync.
  *
- *  2. **VFS `store.json` (best-effort mirror).** Still written on every change
- *     so `npm run dev` reloads work with no localStorage, and so a brand-new
- *     device can seed itself from whatever last synced. It is NEVER read back
- *     as authoritative once a device-local copy exists — reading it back is
- *     what let a stale synced blob revert on-device data.
+ *  2. **VFS `store.json`.** The account's copy, which ConjureOS syncs between
+ *     devices as one whole file: the last device to save replaces it. So this
+ *     layer never writes it blind. It reads the file and merges it with what is
+ *     here (mergeStores.ts) when the app opens, comes back to the front, sees
+ *     that the file changed, and before every write; only then does it write,
+ *     and only when it holds something the file does not.
  *
- * Why this split exists: the store is one JSON document, and the mock flushes
- * the WHOLE document on every write. When that document is a single cloud-
- * synced file edited from multiple live surfaces, whole-file last-write-wins
- * means the last blind-flusher clobbers every field — so a units change on one
- * device gets reverted the moment another (stale) surface writes anything.
- * Pinning the truth to un-synced localStorage removes that failure class
- * without changing the platform's sync approach. Cross-device propagation is
- * therefore best-effort (seed-on-first-run), not live — a deliberate, data-loss-
- * averse trade.
+ * A file that could not be read is not an empty account: it is left alone, the
+ * change stays on the device, and the next look tries again.
  *
  * Behaviour is intended to match SupabaseRepository exactly — same method
  * contracts, same ordering guarantees — so swapping backends changes nothing
@@ -45,7 +37,7 @@ import type {
   WorkoutSession,
 } from "../types";
 import { DEFAULT_GOALS } from "../types";
-import { readJson, vfs, writeJson } from "../bridge/vfs";
+import { isVfsAvailable, vfs } from "../bridge/vfs";
 import type {
   DayLogPatch,
   NewDiaryEntry,
@@ -54,9 +46,24 @@ import type {
   Repository,
 } from "./repository";
 import { newId } from "./id";
+import {
+  changeTime,
+  clearRows,
+  draftOf,
+  forgetOldDeletions,
+  isEmptyStore,
+  mergeStores,
+  noteChanges,
+  sameStore,
+  withNotes,
+  type SyncNotes,
+} from "./mergeStores";
 
 const STORE_PATH = "store.json";
-/** Device-local authoritative key. App origins partition it per app already,
+/** What ConjureOS keeps when two devices changed the file: the losing copy, as
+ *  `store.json.conflict.<ms>` (`.conflict-<ms>` from older phones). */
+const CONFLICT_COPY = /^store\.json\.conflict[.-](\d+)$/;
+/** This device's own copy. App origins partition it per app already,
  *  but the name is explicit for clarity when inspecting devtools storage. It
  *  keeps the app's old name on purpose: every user's saved data sits under
  *  it, so renaming it would make that data vanish. */
@@ -85,7 +92,7 @@ interface StoreShapeV2 {
 }
 
 /** v3: adds sleep, water and symptoms. */
-interface StoreShape {
+export interface StoreShape {
   v: 3;
   profile: Profile | null;
   goals: Goals | null;
@@ -98,9 +105,35 @@ interface StoreShape {
   sleep: SleepEntry[];
   water: WaterEntry[];
   symptoms: SymptomEntry[];
-  /** Wall-clock of the last local write. Informational (aids debugging and any
-   *  future explicit cross-device merge); not used for reconciliation today. */
+  /** Wall-clock of the last local write. */
   updatedAt?: string;
+  /** When things changed, for merging. A version from before it drops it. */
+  sync?: SyncNotes;
+}
+
+/** How long a first run waits before it creates a store.json that is not there.
+ *  The account's own may still be on its way, and ConjureOS would let a new one
+ *  replace it. Until then what is logged is on the device. */
+const FIRST_FILE_AFTER_MS = 2 * 60_000;
+/** Opening does not wait longer than this for the file when the device has a
+ *  copy of its own to show. */
+const OPEN_WAIT_MS = 1500;
+/** How often an open app looks whether the file changed. Nothing tells an app
+ *  that a sync brought a new one. */
+const LOOK_EVERY_MS = 15_000;
+
+const listeners = new Set<() => void>();
+
+/** Hear when data from another device or tab arrived; returns the way to stop. */
+export function onStoreArrived(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+function tellArrived(): void {
+  for (const fn of [...listeners]) fn();
 }
 
 /** Guarded access to `localStorage` — absent in SSR/tests, or throwing when a
@@ -114,72 +147,52 @@ function localStore(): Storage | null {
   }
 }
 
-/** Read the device-local authoritative copy, or null when absent/unreadable. */
-function readLocal(): StoreShape | null {
-  const ls = localStore();
-  if (!ls) return null;
+/** This device's copy as it is stored, or null when absent/unreadable. */
+function readLocal(): string | null {
   try {
-    const raw = ls.getItem(LOCAL_KEY);
-    if (!raw) return null;
-    return migrate(JSON.parse(raw));
+    return localStore()?.getItem(LOCAL_KEY) || null;
   } catch {
     return null;
   }
 }
 
-/** Persist the device-local authoritative copy. Returns whether it actually
- *  landed — a quota error or disabled storage must never THROW into a caller
- *  mid-save (see flush(), which decides success from this return value plus
- *  the VFS mirror's), but the failure can no longer be silently swallowed. */
-function writeLocal(store: StoreShape): boolean {
+/** Persist this device's copy. Returns whether it actually landed — a quota
+ *  error or disabled storage must never THROW into a caller mid-save (see
+ *  mutate(), which decides success from this and the file's), but the failure
+ *  can no longer be silently swallowed. */
+function writeLocal(text: string): boolean {
   const ls = localStore();
   if (!ls) return false;
   try {
-    ls.setItem(LOCAL_KEY, JSON.stringify(store));
+    ls.setItem(LOCAL_KEY, text);
     return true;
   } catch {
-    return false; // quota / disabled — the VFS mirror is the fallback
+    return false; // quota / disabled — store.json is the fallback
   }
 }
 
-/** Mirror write with the same "tell me if it actually landed" contract as
- *  writeLocal(). `writeJson` (used for the best-effort migration write in
- *  init()) intentionally never reports failure; flush() needs to, because a
- *  write is only truly lost when BOTH copies fail. */
-async function writeMirror(store: StoreShape): Promise<boolean> {
+/** The account's file as it is, or why there is none. Only a folder that was
+ *  listed and does not hold it means there is no file: a failed read says
+ *  nothing about what is there. */
+async function readFile(): Promise<{ text: string } | "missing" | "failed"> {
   try {
-    await vfs.write(STORE_PATH, JSON.stringify(store));
-    return true;
+    return { text: await vfs.read(STORE_PATH) };
   } catch {
-    // No `window` at all (as opposed to a window with no `__vfs` mounted)
-    // means we're not running in a browser tab or WebView at all — every real
-    // deployment target of this app has one, so this is specifically the
-    // headless/test-harness case, which `vfs`'s own in-memory fallback exists
-    // to serve and cannot actually fail (a Map.set can't throw). Report
-    // success there rather than letting an unrelated environment gap read as
-    // a genuine on-device persistence failure.
-    return typeof window === "undefined";
+    try {
+      return (await vfs.ls("")).includes(STORE_PATH) ? "failed" : "missing";
+    } catch {
+      return "failed";
+    }
   }
 }
 
-/** Subscribe to cross-tab writes of LOCAL_KEY. The `storage` event only fires
- *  in tabs OTHER than the one that wrote, which is exactly what we want: our
- *  own writes already update `this.store` directly. Best-effort — no
- *  `window`/`addEventListener` (SSR, tests, a host without either) just means
- *  this tab's reads go stale until its next mutate(), which re-reads anyway. */
-function watchLocalStorage(onChange: (fresh: StoreShape) => void): void {
+/** Changes whenever the file does; null when the host cannot say. */
+async function fileMark(): Promise<string | null> {
   try {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-    window.addEventListener("storage", (e: StorageEvent) => {
-      if (e.key !== LOCAL_KEY || e.newValue == null) return;
-      try {
-        onChange(migrate(JSON.parse(e.newValue)));
-      } catch {
-        /* corrupt payload from the other tab — ignore; next mutate() re-reads */
-      }
-    });
+    const stat = await window.__vfs?.stat?.(STORE_PATH);
+    return stat ? `${stat.modifiedAt}:${stat.size}` : null;
   } catch {
-    /* no window / addEventListener unsupported */
+    return null;
   }
 }
 
@@ -225,6 +238,7 @@ function migrate(loaded: unknown): StoreShape {
       water: Array.isArray(v3.water) ? v3.water : [],
       symptoms: Array.isArray(v3.symptoms) ? v3.symptoms : [],
       ...(v3.updatedAt ? { updatedAt: v3.updatedAt } : {}),
+      ...(v3.sync && typeof v3.sync === "object" ? { sync: v3.sync } : {}),
     };
   }
   // v2 → v3 is purely additive: every existing slice is kept as-is and the
@@ -244,6 +258,7 @@ function migrate(loaded: unknown): StoreShape {
       sleep: [],
       water: [],
       symptoms: [],
+      ...(v2.updatedAt ? { updatedAt: v2.updatedAt } : {}),
     };
   }
   if (doc.v === 1) {
@@ -259,10 +274,29 @@ function migrate(loaded: unknown): StoreShape {
   return structuredClone(EMPTY);
 }
 
+/** A saved copy, or null for text this version cannot read: not JSON, or a
+ *  version from the future. Never written over. */
+function parseStore(text: string): StoreShape | null {
+  try {
+    const doc = JSON.parse(text) as { v?: unknown } | null;
+    return doc && [1, 2, 3].includes(doc.v as number) ? migrate(doc) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The row that matches, replaced in its list by a copy that may be edited. */
+function editable<T>(rows: T[], match: (row: T) => boolean): T | undefined {
+  const at = rows.findIndex(match);
+  if (at < 0) return undefined;
+  rows[at] = { ...rows[at]! };
+  return rows[at];
+}
+
 /**
  * The default {@link Repository}: everything lives in one JSON blob held in
- * memory and mirrored to the app's VFS (plus localStorage in the browser), so
- * a fresh checkout runs end-to-end with zero configuration and no network.
+ * memory, in localStorage and in the app's VFS (see the top of the file), so a
+ * fresh checkout runs end-to-end with zero configuration and no network.
  *
  * It is also the on-device store {@link SupabaseRepository} uses for the data
  * that has no server table (plans, check-offs, sessions, sleep, water, symptoms).
@@ -270,93 +304,194 @@ function migrate(loaded: unknown): StoreShape {
  */
 export class MockRepository implements Repository {
   readonly kind = "mock" as const;
-  private store: StoreShape = structuredClone(EMPTY);
+  private store: StoreShape = withNotes(EMPTY);
+  /** `store` as it was last saved here; "" when it holds more than that. */
+  private text = "";
+  /** Whether localStorage has it. */
+  private savedHere = false;
+  /** The account's file as last read or written: all of it is in `store`. */
+  private seen: string | null = null;
+  private mark: string | null = null;
+  /** Whether `store` holds something the file may not. */
+  private unsent = true;
+  private running: Promise<unknown> = Promise.resolve();
+  private queued: Promise<boolean> | null = null;
 
   async init(): Promise<void> {
-    // Device-local copy wins whenever it exists: it's the authoritative store
-    // and — crucially — it is NOT cloud-synced, so it can't have been reverted
-    // by a stale pull or another surface's blind whole-store flush. We do NOT
-    // consult the (synced) VFS store.json here even if it looks newer: adopting
-    // it is precisely how a stale synced blob used to clobber on-device data.
-    const local = readLocal();
+    const text = readLocal();
+    const local = text ? parseStore(text) : null;
     if (local) {
-      this.store = local;
-      return;
+      this.store = withNotes(local);
+      this.text = text!;
+      this.savedHere = true;
     }
+    if (!this.store.sync!.since) {
+      this.store.sync!.since = new Date().toISOString();
+      this.keep();
+    }
+    const opened = this.look();
+    await (local ? Promise.race([opened, new Promise((done) => setTimeout(done, OPEN_WAIT_MS))]) : opened);
+    this.watch();
+  }
 
-    // First run on this device (no local copy): seed from the VFS mirror, which
-    // may carry data synced from another device on install. Migrate, adopt, and
-    // pin it locally so every subsequent load is device-authoritative.
-    const loaded = await readJson<unknown>(STORE_PATH, structuredClone(EMPTY));
-    const before = (loaded as { v?: number } | null)?.v;
-    this.store = migrate(loaded);
-    writeLocal(this.store);
-    // Persist the upgrade immediately so a doc already on the current version
-    // doesn't get rewritten every load. Compared against EMPTY.v (the current
-    // schema version), not a hardcoded old number, so the next version bump
-    // doesn't leave this check silently stale again.
-    if (before !== EMPTY.v) await writeJson(STORE_PATH, this.store);
+  /** Save `store` on this device. */
+  private keep(text = JSON.stringify(this.store)): void {
+    this.text = text;
+    this.savedHere = writeLocal(text);
+  }
 
-    // Keep the in-memory copy from going stale while this tab sits idle: the
-    // `storage` event fires in OTHER tabs whenever one of them writes our key.
-    // This only helps reads between mutations — every mutate() call below
-    // re-reads localStorage itself regardless, which is what actually
-    // prevents one tab's write from clobbering another's (see mutate()).
-    watchLocalStorage((fresh) => {
-      this.store = fresh;
-    });
+  /** Take in another copy. Returns whether it held anything new. */
+  private takeIn(other: StoreShape): boolean {
+    const merged = mergeStores(this.store, other);
+    const news = !sameStore(merged, this.store);
+    this.store = merged;
+    if (news) this.text = "";
+    return news;
+  }
+
+  /** Two tabs share one localStorage document with no coordination, so what
+   *  another tab saved is taken in before this one changes anything. */
+  private takeInLocal(): boolean {
+    const text = readLocal();
+    if (!text || text === this.text) return false;
+    const other = parseStore(text);
+    return other !== null && this.takeIn(other);
   }
 
   /**
    * Apply a mutation and persist it — the single path every mutator method
-   * below goes through instead of poking `this.store` directly and flushing.
+   * below goes through instead of poking `this.store` directly. `fn` gets a
+   * copy whose lists it may change but whose rows it must replace, not edit:
+   * what differs afterwards is what gets dated, for the merge. A list emptied
+   * on purpose goes through clearRows, or other devices bring it back.
    *
-   * Two tabs share one localStorage document with no coordination. If a
-   * mutator just edited our own (possibly stale) in-memory `this.store` and
-   * blind-wrote it, a tab holding an older snapshot could silently erase
-   * writes another tab already persisted — e.g. tab A logs a diary entry and
-   * flushes, then tab B, still holding its pre-A snapshot, saves a profile
-   * change and flushes ITS snapshot, wiping A's entry with no error. Re-reading
-   * the freshest local copy right before applying `fn`, and running `fn`
-   * against THAT copy instead of `this.store`, means whatever the other tab
-   * already saved is still there when we write — every other slice of the
-   * document passes through untouched, and `fn` only edits the slice this call
-   * actually cares about. That's last-write-wins per mutation rather than per
-   * whole-document, which is all a single-user app opened in two tabs needs;
-   * it is deliberately not a CRDT, so two tabs racing to edit the exact same
-   * field can still overwrite each other — acceptable for this app.
-   *
-   * Reads only localStorage here, never the VFS mirror — same reasoning as
-   * init(): the synced mirror must never be treated as authoritative.
+   * It throws only when the change landed nowhere: not in localStorage and not
+   * in the file. Silently resolving that was a bug, since callers reasonably
+   * treat resolution as "this is saved".
    */
-  private async mutate<T>(fn: (s: StoreShape) => T): Promise<T> {
-    const fresh = readLocal() ?? this.store;
-    const result = fn(fresh);
-    this.store = fresh;
-    await this.flush();
+  private async mutate<T>(fn: (s: StoreShape, now: number) => T): Promise<T> {
+    this.takeInLocal();
+    const now = Date.now();
+    const draft = draftOf(this.store);
+    const result = fn(draft, now);
+    noteChanges(this.store, draft, changeTime(this.store, now));
+    draft.updatedAt = new Date(now).toISOString();
+    this.store = draft;
+    this.unsent = true;
+    this.keep();
+    const landed = this.savedHere;
+    const sent = await this.syncFile();
+    // No window at all is a test without a browser, where neither can work and
+    // nothing is meant to last.
+    if (!landed && !sent && typeof window !== "undefined") {
+      throw new Error("MockRepository: failed to persist — both localStorage and store.json failed.");
+    }
     return result;
   }
 
-  /**
-   * Persist the whole store. localStorage is the durable, synchronous,
-   * un-syncable source of truth; the VFS write is a best-effort export/mirror
-   * (and the dev-server persistence when localStorage is unavailable).
-   *
-   * A write is only genuinely lost when BOTH copies fail — the VFS mirror is
-   * documented (see the class-level comment) as the fallback for exactly this
-   * case — so that's the only time this throws. Silently resolving a mutation
-   * that landed nowhere was the bug: callers reasonably treat resolution as
-   * "this is saved," and it wasn't.
-   */
-  private async flush(): Promise<void> {
-    this.store.updatedAt = new Date().toISOString();
-    const localOk = writeLocal(this.store);
-    const mirrorOk = await writeMirror(this.store);
-    if (!localOk && !mirrorOk) {
-      throw new Error(
-        "MockRepository: failed to persist — both localStorage and the VFS mirror write failed.",
-      );
+  /** Exchange with the account's file, one at a time. A call made while one
+   *  waits its turn shares it. Returns whether the file has all we have. */
+  private syncFile(): Promise<boolean> {
+    if (this.queued) return this.queued;
+    const next = this.running.then(() => {
+      this.queued = null;
+      return this.exchange();
+    });
+    this.queued = next;
+    this.running = next.catch(() => undefined);
+    return next;
+  }
+
+  private async exchange(): Promise<boolean> {
+    const file = await readFile();
+    // Everything from here to the write replaces localStorage.
+    if (this.takeInLocal()) {
+      this.unsent = true;
+      tellArrived();
     }
+    if (file === "failed") return false;
+    if (file === "missing" || file.text === "") {
+      if (isEmptyStore(this.store)) return true;
+      const age = Date.now() - Date.parse(this.store.sync!.since!);
+      if (file === "missing" && this.savedHere && age < FIRST_FILE_AFTER_MS) return false;
+      this.unsent = true;
+    } else if (file.text === this.text) {
+      this.seen = file.text;
+      this.unsent = false;
+    } else if (file.text !== this.seen) {
+      const theirs = parseStore(file.text);
+      if (!theirs) return false;
+      const news = this.takeIn(theirs);
+      this.seen = file.text;
+      this.unsent = !sameStore(this.store, theirs);
+      // Kept as the file has it, so the next open sees at once that it is ours.
+      if (!this.unsent) this.keep(file.text);
+      if (news) tellArrived();
+    }
+    if (!this.unsent) return true;
+    this.store = forgetOldDeletions(this.store, Date.now());
+    this.keep();
+    const text = this.text;
+    this.unsent = false;
+    try {
+      await vfs.write(STORE_PATH, text);
+      this.seen = text;
+      return true;
+    } catch {
+      this.unsent = true;
+      return false;
+    }
+  }
+
+  /** Look for what other devices left: the file, and copies of it that lost to
+   *  another device's save. Those go once the file holds what they did. Ones
+   *  from before the merge are left alone, since what was deleted since then
+   *  was not noted. */
+  private async look(): Promise<void> {
+    const since = Date.parse(this.store.sync!.since!);
+    const names = (await vfs.ls("").catch(() => [])).filter((n) => Number(CONFLICT_COPY.exec(n)?.[1]) >= since);
+    const taken: string[] = [];
+    for (const name of names) {
+      const text = await vfs.read(name).catch(() => "");
+      const copy = text ? parseStore(text) : null;
+      if (!copy) continue;
+      taken.push(name);
+      if (this.takeIn(copy)) {
+        this.unsent = true;
+        tellArrived();
+      }
+    }
+    this.mark = await fileMark();
+    if (!(await this.syncFile())) return;
+    for (const name of taken) await vfs.rm(name).catch(() => undefined);
+  }
+
+  /** Keep up with other tabs and other devices while the app is open. */
+  private watch(): void {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    window.addEventListener("storage", (e: StorageEvent) => {
+      if (e.key === LOCAL_KEY && this.takeInLocal()) tellArrived();
+    });
+    if (typeof document === "undefined") return;
+    const shown = () => document.visibilityState !== "hidden";
+    const front = () => {
+      if (shown()) void this.look();
+    };
+    document.addEventListener("visibilitychange", front);
+    window.addEventListener("focus", front);
+    window.addEventListener("pageshow", front);
+    if (!isVfsAvailable()) return;
+    setInterval(() => {
+      if (shown()) void this.glance();
+    }, LOOK_EVERY_MS);
+  }
+
+  /** Look again if the file changed, or if something here is still to be sent. */
+  private async glance(): Promise<void> {
+    const mark = await fileMark();
+    if (!this.unsent && mark !== null && mark === this.mark) return;
+    this.mark = mark;
+    await this.syncFile();
   }
 
   async getProfile(): Promise<Profile | null> {
@@ -421,7 +556,7 @@ export class MockRepository implements Repository {
     patch: Partial<Pick<DiaryEntry, "quantity" | "meal" | "food">>,
   ): Promise<void> {
     await this.mutate((s) => {
-      const e = s.diary.find((x) => x.id === id);
+      const e = editable(s.diary, (x) => x.id === id);
       if (!e) return;
       if (patch.quantity !== undefined) e.quantity = patch.quantity;
       if (patch.meal !== undefined) e.meal = patch.meal;
@@ -441,7 +576,7 @@ export class MockRepository implements Repository {
 
   async upsertWeight(entry: WeightEntry): Promise<void> {
     await this.mutate((s) => {
-      const existing = s.weights.find((w) => w.date === entry.date);
+      const existing = editable(s.weights, (w) => w.date === entry.date);
       if (existing) existing.weightKg = entry.weightKg;
       else s.weights.push(entry);
     });
@@ -454,40 +589,27 @@ export class MockRepository implements Repository {
   }
 
   async clearDiary(): Promise<void> {
-    await this.mutate((s) => {
-      s.diary = [];
-    });
+    await this.mutate((s, now) => clearRows(s, now, "diary"));
   }
 
   async clearWeights(): Promise<void> {
-    await this.mutate((s) => {
-      s.weights = [];
-    });
+    await this.mutate((s, now) => clearRows(s, now, "weights"));
   }
 
   async clearWorkoutHistory(): Promise<void> {
-    await this.mutate((s) => {
-      s.workoutSessions = [];
-      s.dayLogs = {};
-    });
+    await this.mutate((s, now) => clearRows(s, now, "workoutSessions", "dayLogs"));
   }
 
   async clearSleep(): Promise<void> {
-    await this.mutate((s) => {
-      s.sleep = [];
-    });
+    await this.mutate((s, now) => clearRows(s, now, "sleep"));
   }
 
   async clearWater(): Promise<void> {
-    await this.mutate((s) => {
-      s.water = [];
-    });
+    await this.mutate((s, now) => clearRows(s, now, "water"));
   }
 
   async clearSymptoms(): Promise<void> {
-    await this.mutate((s) => {
-      s.symptoms = [];
-    });
+    await this.mutate((s, now) => clearRows(s, now, "symptoms"));
   }
 
   // ── Sleep, water & symptoms ────────────────────────────────────────
