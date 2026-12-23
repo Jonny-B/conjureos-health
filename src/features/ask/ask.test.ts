@@ -35,6 +35,9 @@ let consent: AiJournalConsent | undefined = {
   acceptedAt: "2026-01-01T00:00:00.000Z",
   includeNotes: false,
 };
+let plan: { mode: string } | null = null;
+let weights: { date: string; weightKg: number }[] = [];
+let profileExtra: Record<string, unknown> = {};
 vi.mock("../../data/repository", () => ({
   getRepository: async () => ({
     getGoals: async () => ({ calories: 2200, protein: 150, carbs: 200, fat: 70 }),
@@ -42,7 +45,9 @@ vi.mock("../../data/repository", () => ({
       units: "imperial",
       weightKg: 81,
       direction: "lose",
+      ...profileExtra,
     }),
+    getPlan: async () => plan,
     listDiary: async (d: string) =>
       d === today
         ? [
@@ -59,7 +64,7 @@ vi.mock("../../data/repository", () => ({
     // to forward it. See "personal context requires consent" below.
     listSymptoms: async (d: string) =>
       d === today ? [{ id: "s1", label: "Heartburn", loggedAt: `${d}T21:40:00Z`, severity: 3 }] : [],
-    listWeights: async () => [],
+    listWeights: async () => weights,
   }),
 }));
 vi.mock("../exercise", () => ({ exerciseCaloriesForDate: async () => 0 }));
@@ -70,6 +75,9 @@ const AGREED_TO_KEEP = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00.000Z", 
 beforeEach(async () => {
   complete.mockReset();
   aiAvailable = true;
+  plan = null;
+  weights = [];
+  profileExtra = {};
   for (const k of Object.keys(files)) delete files[k];
   consent = { version: DISCLOSURE_VERSION, acceptedAt: "2026-01-01T00:00:00.000Z", includeNotes: false };
   files["health-consent.json"] = AGREED_TO_KEEP;
@@ -131,6 +139,38 @@ describe("askHealth", () => {
     const req = sentRequest();
     expect(req.system).toContain("2200 cal");
     expect(req.system).toContain("losing weight");
+  });
+
+  // Bug hunt D8 H4: the goal on the profile is from before the safety check
+  // picked a plan with no target.
+  it.each(["ask", "patterns"] as const)("tells it why there is no calorie target, and no old goal (%s)", async (kind) => {
+    const { askHealth, newPatternsRun, ASK_FROM_HOME } = await import("./ask");
+    complete.mockResolvedValue("ok");
+    plan = { mode: "logging_only" };
+    await askHealth("How am I doing?", [], kind === "ask" ? ASK_FROM_HOME : newPatternsRun());
+    const { system } = sentRequest();
+    expect(system).toContain("This user has no calorie target.");
+    expect(system).toContain("under 18, pregnant or recently postpartum, or have a heart condition");
+    expect(system).not.toContain("losing weight.");
+    expect(system).not.toContain("2200 cal");
+    expect(system).not.toContain("\u2014");
+  });
+
+  // Bug hunt D8 H24.
+  it("is told the newest weigh-in, not the weight the plan was made with", async () => {
+    const { askHealth } = await import("./ask");
+    complete.mockResolvedValue("ok");
+    weights = [{ date: "2020-05-02", weightKg: 90 }, { date: "2020-05-01", weightKg: 95 }];
+    await askHealth("How am I doing?");
+    expect(sentRequest().system).toContain("Weight: 198.4 lb.");
+  });
+
+  it("is not told default numbers as the person's", async () => {
+    const { askHealth } = await import("./ask");
+    complete.mockResolvedValue("ok");
+    profileExtra = { placeholderStats: true, direction: "maintain" };
+    await askHealth("How am I doing?");
+    expect(sentRequest().system).not.toMatch(/Weight:|Goal:/);
   });
 
   /**

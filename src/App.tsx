@@ -298,7 +298,7 @@ export function App() {
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: { endDate?: string; durationWeeks?: number }) => {
+    async (body: WizardBody, patch: Parameters<typeof modifyPlanInPlace>[2]) => {
       if (!plan) return;
       const res = await modifyPlanInPlace(plan, body, patch, {
         currentProfile: profile,

@@ -312,7 +312,7 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
                   {changeDisplay} {weightUnit(units)} overall
                 </span>
               )}
-              {profile && (
+              {profile && !profile.placeholderStats && (
                 <span className="muted">
                   BMI {bmi({ ...profile, weightKg: latest?.weightKg ?? profile.weightKg })}
                 </span>

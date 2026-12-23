@@ -24,7 +24,8 @@ export interface WizardBody {
   sex?: Profile["sex"];
   heightCm?: number;
   weightKg?: number;
-  goalWeightKg?: number;
+  /** Null when the person left it empty; absent when it was not asked. */
+  goalWeightKg?: number | null;
   /** Exact age (preferred); ageBand is the coarse fallback. */
   age?: number;
   ageBand?: AgeBand;
@@ -90,12 +91,15 @@ export interface CommitResult {
  * the wizard's `PlanFields` already convert display→kg before we get here.
  */
 export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
+  const { placeholderStats, ...known } = base;
   return {
-    ...base,
+    ...known,
+    // Body stats are the person's own once they have given a weight.
+    ...(placeholderStats && b.weightKg == null ? { placeholderStats } : {}),
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: b.weightKg ?? base.weightKg,
-    goalWeightKg: b.goalWeightKg ?? base.goalWeightKg,
+    goalWeightKg: b.goalWeightKg === undefined ? base.goalWeightKg : (b.goalWeightKg ?? undefined),
     // Prefer the exact age; fall back to the age-band's representative age.
     age: b.age ?? (b.ageBand ? AGE_FOR_BAND[b.ageBand] : base.age),
     activityLevel: b.activityLevel ?? base.activityLevel,
@@ -121,13 +125,13 @@ export async function commitNewPlan(
   let profile = ctx.currentProfile;
   const b = ctx.body;
   if (b && (b.heightCm != null || b.weightKg != null || b.sex != null || b.age != null)) {
-    profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, b);
+    profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, b);
   }
   // ALWAYS persist a profile once a plan exists — never leave store.json.profile
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const finalProfile: Profile = profile ?? { ...DEFAULT_PROFILE };
+  const finalProfile: Profile = profile ?? { ...DEFAULT_PROFILE, placeholderStats: true };
   await persist("your profile", repo.saveProfile(finalProfile));
   profile = finalProfile;
 
@@ -149,6 +153,7 @@ export interface PlanPatch {
   startDate?: string;
   endDate?: string;
   durationWeeks?: number;
+  safety?: Plan["safety"];
 }
 
 const PLAN_ARCHIVE_PATH = "plan-archive.json";
@@ -240,10 +245,10 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
 export async function modifyPlanInPlace(
   plan: Plan,
   body: WizardBody,
-  patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number },
+  patch: Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "safety">,
   ctx: { currentProfile: Profile | null; currentGoals: Goals },
 ): Promise<CommitResult> {
-  const profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, body);
+  const profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body);
   const repo = await getRepository();
   await persist("your profile", repo.saveProfile(profile));
 

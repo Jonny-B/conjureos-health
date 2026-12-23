@@ -248,6 +248,9 @@ export interface Profile {
   goalWeightKg?: number;
   /** Display unit preference. Storage is always metric. */
   units: "metric" | "imperial";
+  /** Set while the numbers above are the defaults rather than the person's own:
+   *  they chose units, or got a plan that asks for no height or weight. */
+  placeholderStats?: true;
   /** Guided-setup progress. Absent ⇒ setup never started. Additive; rides
    *  saveProfile, so it works on both the mock and Supabase backends. */
   setup?: ProfileSetup;

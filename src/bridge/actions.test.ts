@@ -1171,7 +1171,7 @@ describe("a read made for a model needs the AI agreement", () => {
   });
 
   it("refuses when the person refused", async () => {
-    await vfsMod.vfs.write(aiConsent.AI_CONSENT_PATH, JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 4 }));
+    await vfsMod.vfs.write(aiConsent.AI_CONSENT_PATH, JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 5 }));
     await expect(call("dayEntries", stamp(true))).rejects.toThrow(/NEEDS_CONSENT:/);
   });
 

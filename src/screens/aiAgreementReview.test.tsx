@@ -400,7 +400,7 @@ describe("wizard step 2 says what goes to the AI", () => {
     await stepTwo();
     const line = [...container.querySelectorAll("p")].find((p) => p.textContent?.startsWith("These answers"));
     expect(line?.textContent).toBe(
-      "These answers stay in this app. They decide the kind of plan, and only the kind of plan goes to the AI.",
+      "These answers decide the kind of plan. They are saved with it in your ConjureOS account, and they do not go to the AI.",
     );
   });
 

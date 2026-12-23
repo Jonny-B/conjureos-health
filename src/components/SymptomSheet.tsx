@@ -119,8 +119,8 @@ export function SymptomSheet({
             {date === todayISO()
               ? "Recorded at the current time, so it lands on your journal where it happened."
               : "Recorded for this day, without a time."}
-            Notes stay on your device — the AI pattern-finder only sees them if you turn
-            that on in Settings.
+            Your note is kept with your journal in your ConjureOS account. It goes to the AI
+            only if you turn that on in Settings.
           </div>
         </div>
 

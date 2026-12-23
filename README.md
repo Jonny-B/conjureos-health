@@ -48,8 +48,8 @@ The tabs are Diary, Add, Plan and Journal; Settings is the cog in the header.
   and body-stats step, dates and inputs, review) builds a food plan. Calories
   come from a Mifflin-St Jeor estimate for your goal, with a manual override, and
   the AI writes the plan's goals. The safety step puts anyone under 18, pregnant
-  or with a heart condition on a logging-only plan with no calorie target; no
-  number, "left" or "over" is shown or handed out for it. The Plan tab holds the
+  or with a heart condition on a logging-only plan with no calorie target, made
+  in the app without the AI; no number, "left" or "over" is shown or handed out for it. The Plan tab holds the
   daily targets, the weekly movement goal and its progress, and the weight graph
   with a weigh-in, history and BMI.
 - **Journal** — a month grid, a day's timeline of food, water, sleep, symptoms,
@@ -83,7 +83,7 @@ between devices:
   and every cross-app action refuses. Withdrawing it in Settings stops
   collection at once and returns to that screen; if the withdrawal could not be
   saved, the screen says so and offers a retry.
-- **AI agreement** (`ai-consent.json`, disclosure version 4, which also names ConjureOS Chat), asked in place the
+- **AI agreement** (`ai-consent.json`, disclosure version 5, which also names ConjureOS Chat), asked in place the
   first time a feature needs it, or in Settings. One agreement covers every
   feature that sends anything to the AI (`AI_FEATURES` in
   `src/features/aiConsent.ts`): building a plan, adding food from a description

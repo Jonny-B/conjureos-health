@@ -48,8 +48,12 @@ import { AI_FEATURES, DISCLOSURE_SENDS, DISCLOSURE_WITHHOLDS } from "../features
  * that ConjureOS Chat and its orchestrator use Conjure Health data only under
  * this agreement, and withdrawing it stops them. The paragraph that called
  * that a separate choice is replaced.
+ *
+ * 2026-12-23 is one (DISCLOSURE_VERSION 5): where symptom and sleep notes are
+ * kept, a plan made without the AI after the safety check, and the latest
+ * weight for Ask Health.
  */
-export const POLICY_UPDATED = "2026-11-04";
+export const POLICY_UPDATED = "2026-12-23";
 
 export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
   return (

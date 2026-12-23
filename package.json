@@ -2127,7 +2127,7 @@
     ],
     "aiAgreement": {
       "file": "ai-consent.json",
-      "version": 4
+      "version": 5
     },
     "intents": {
       "addFood": {

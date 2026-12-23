@@ -49,7 +49,6 @@ const MAX_GOALS = 8;
  *  rejected so it can fix it instead of repeating the mistake. */
 function buildUserPrompt(input: PlanInput, priorReasons?: string[]): string {
   const lines: string[] = [];
-  lines.push(`Mode: ${input.mode}.`);
   lines.push(`Goal in their words: "${input.goalText || "(none given)"}".`);
   lines.push(`Plan length: ${input.durationWeeks} week(s).`);
   const imperial = input.units === "imperial";
@@ -287,12 +286,20 @@ export interface CreatePlanResult {
  * builds nothing, when there is no agreement, or when it is withdrawn while a
  * plan is out: no starter plan in its place, which would read as the builder
  * having worked, and no retry. Never throws otherwise.
+ *
+ * Someone the safety check gates (under 18, pregnant or postpartum, a heart
+ * condition) gets the built-in logging plan. The AI is not asked to design a
+ * diet for them, so nothing is sent and no agreement is needed.
  */
 export async function createPlan(
   input: PlanInput,
   liability: LiabilityAck,
   opts?: CreatePlanOptions,
 ): Promise<CreatePlanResult> {
+  if (input.mode === "logging_only") {
+    const gen = fallbackPlan(input.mode);
+    return { plan: buildPlan(gen, input, liability), gen, usedFallback: false };
+  }
   if (!(await hasAiJournalConsent())) throw new AiNotAgreedError("none");
   const ctx = { mode: input.mode, sex: input.sex };
   const onStage = opts?.onStage;

@@ -79,7 +79,7 @@ describe("health data policy, Ask Health", () => {
   // material revision: see the note on POLICY_UPDATED.
   it("dates the last material revision", async () => {
     const { POLICY_UPDATED } = await import("./HealthDataPolicy");
-    expect(POLICY_UPDATED).toBe("2026-11-04");
+    expect(POLICY_UPDATED).toBe("2026-12-23");
   });
 
   // ConjureOS #1230: Chat is behind the agreement too, so the policy does not

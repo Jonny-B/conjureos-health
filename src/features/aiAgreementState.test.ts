@@ -57,20 +57,20 @@ const accepted = (version: number) => JSON.stringify({ acceptedAt: "2026-11-01T0
 
 describe("aiAgreementState", () => {
   it("is on the wording that names ConjureOS Chat", () => {
-    expect(c.DISCLOSURE_VERSION).toBe(4);
+    expect(c.DISCLOSURE_VERSION).toBe(5);
     expect(c.AI_FEATURES).toContain("Answers from ConjureOS Chat about your health");
     expect(c.DISCLOSURE_SENDS.some((l) => l.startsWith("ConjureOS Chat, when you ask it about your health:"))).toBe(true);
     for (const l of [...c.AI_FEATURES, ...c.DISCLOSURE_SENDS]) expect(l).not.toContain("—");
   });
 
-  it("reads a v3 agreement as not answered under v4", async () => {
-    files[c.AI_CONSENT_PATH] = accepted(3);
+  it("reads a v4 agreement as not answered under v5", async () => {
+    files[c.AI_CONSENT_PATH] = accepted(4);
     expect(await c.aiAgreementState()).toBe("not_answered");
     expect(await c.hasAiJournalConsent()).toBe(false);
   });
 
   it("reads a current agreement as agreed", async () => {
-    files[c.AI_CONSENT_PATH] = accepted(4);
+    files[c.AI_CONSENT_PATH] = accepted(5);
     expect(await c.aiAgreementState()).toBe("agreed");
   });
 
@@ -81,7 +81,7 @@ describe("aiAgreementState", () => {
   });
 
   it("reads {refusedAt} as refused, and not as an agreement", async () => {
-    files[c.AI_CONSENT_PATH] = JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 4 });
+    files[c.AI_CONSENT_PATH] = JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 5 });
     expect(await c.aiAgreementState()).toBe("refused");
     expect(await c.hasAiJournalConsent()).toBe(false);
     expect(await c.readAiJournalConsent()).toBeUndefined();
@@ -107,7 +107,7 @@ describe("recordAiRefusal", () => {
     expect(await c.recordAiRefusal()).toBe(true);
     const f = JSON.parse(files[c.AI_CONSENT_PATH]!);
     expect(typeof f.refusedAt).toBe("string");
-    expect(f.version).toBe(4);
+    expect(f.version).toBe(5);
     expect(log).toContain("report:refused");
     expect(await c.aiAgreementState()).toBe("refused");
   });
