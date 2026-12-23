@@ -129,6 +129,30 @@ export function App() {
     setNonce((n) => n + 1);
   }, []);
 
+  // The app can stay open past midnight. If the person was on today, move to
+  // the new day, or what they log next goes to yesterday. A day they picked
+  // themselves stays.
+  const lastToday = useRef(date);
+  useEffect(() => {
+    const check = () => {
+      const was = lastToday.current;
+      const now = todayISO();
+      if (now === was) return;
+      lastToday.current = now;
+      setDate((d) => (d === was ? now : d));
+    };
+    const timer = setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, []);
+
   useEffect(() => {
     let alive = true;
     void loadHealthConsent().then((ok) => {
