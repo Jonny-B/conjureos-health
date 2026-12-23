@@ -423,6 +423,36 @@ function withAnswersOf(plan: Plan, profile: Profile, cleared: string): Profile {
   return isLaterAnswer(safety, profile) && safety.answeredAt > cleared ? ({ ...profile, safety } as Profile) : profile;
 }
 
+/** The safety answers on a plan, and what of them is still to be asked. */
+interface Asked {
+  safety?: Answers & { pregnant?: boolean; cardiacFlag?: boolean; injuries?: string[] };
+  safetyAsked?: boolean;
+  safetyOpen?: object;
+}
+
+/**
+ * `last` with the safety answers given last on either copy of the plan: an edit
+ * on a device that had not seen them must not take them back. When neither copy
+ * says when, whatever calls for care on either is kept.
+ */
+function withLastAnswers(last: Plan, other: Plan): Plan {
+  const copies: Asked[] = [last, other];
+  const [at, otherAt] = copies.map((p) => p.safety?.answeredAt ?? "") as [string, string];
+  // Of the same moment, the copy on which more of the asking is done.
+  const from: Asked =
+    at !== otherAt
+      ? copies[at > otherAt ? 0 : 1]!
+      : (copies.find((p) => p.safetyAsked) ?? copies.find((p) => p.safetyOpen) ?? last);
+  const out: Asked = { ...last, safety: from.safety, safetyAsked: from.safetyAsked, safetyOpen: from.safetyOpen };
+  for (const field of ["safety", "safetyAsked", "safetyOpen"] as const) if (out[field] === undefined) delete out[field];
+  if (at || otherAt || !copies.some((p) => p.safety)) return out as Plan;
+  const safety: NonNullable<Asked["safety"]> = { ...(last as Asked).safety };
+  for (const flag of ["pregnant", "cardiacFlag"] as const) if (copies.some((p) => p.safety?.[flag])) safety[flag] = true;
+  const injuries = new Set(copies.flatMap((p) => p.safety?.injuries ?? []));
+  if (injuries.size > (safety.injuries?.length ?? 0)) safety.injuries = [...injuries].sort();
+  return { ...out, safety } as Plan;
+}
+
 /** The parts of a plan's workouts that two devices add to. */
 interface Workouts {
   workouts?: { id: string; completedAt?: string }[];
@@ -435,7 +465,7 @@ const workoutsOf = (plan: Plan | null) => programOf(plan)?.workouts ?? [];
  * One copy's plan and another's. Of two plans the one that came later stands,
  * whatever was ticked in the other since; an ended plan counts from when it was
  * ended. Two copies of one plan are the later copy, with the workouts done and
- * the tests measured on both.
+ * the tests measured on both, and the safety answers given last.
  */
 function mergePlans(mine: Side<Plan | null> & PlanNotes, theirs: Side<Plan | null> & PlanNotes): Side<Plan | null> & PlanNotes {
   const same = mine.v && mine.v.id === theirs.v?.id;
@@ -443,9 +473,10 @@ function mergePlans(mine: Side<Plan | null> & PlanNotes, theirs: Side<Plan | nul
   const [last, other] = (!same && set(mine) !== set(theirs) ? set(mine) > set(theirs) : order(mine, theirs) > 0) ? [mine, theirs] : [theirs, mine];
   if (!same) return last;
   const ticks: Times = {};
-  const out = { ...last, set: max(mine.set, theirs.set) || undefined, ticks };
+  const plan = withLastAnswers(last.v!, other.v!);
+  const out = { ...last, v: plan, set: max(mine.set, theirs.set) || undefined, ticks };
   const theirWorkouts = new Map(workoutsOf(other.v).map((w) => [w.id, w]));
-  const workouts = workoutsOf(last.v).map((w) => {
+  const workouts = workoutsOf(plan).map((w) => {
     const o = theirWorkouts.get(w.id);
     const noted = max(last.ticks?.[w.id], other.ticks?.[w.id]);
     if (noted) ticks[w.id] = noted;
@@ -456,7 +487,7 @@ function mergePlans(mine: Side<Plan | null> & PlanNotes, theirs: Side<Plan | nul
     const done = order(a, b) > 0 ? a.v : b.v;
     return done ? { ...rest, completedAt: done } : rest;
   });
-  const program = programOf(last.v);
+  const program = programOf(plan);
   if (!program || !programOf(other.v)) return out;
   const benchmarks = program.benchmarks?.map((b) => {
     const o = programOf(other.v)!.benchmarks?.find((x) => x.id === b.id);
@@ -465,7 +496,7 @@ function mergePlans(mine: Side<Plan | null> & PlanNotes, theirs: Side<Plan | nul
     const history = [...points.values()].sort((g, h) => (g.at === h.at ? (text(g) < text(h) ? -1 : 1) : g.at < h.at ? -1 : 1));
     return { ...b, baseline: b.baseline ?? o.baseline, ...(b.measuredAt ?? o.measuredAt ? { measuredAt: b.measuredAt ?? o.measuredAt } : {}), history };
   });
-  return { ...out, v: { ...last.v, program: { ...program, workouts, ...(benchmarks ? { benchmarks } : {}) } } as Plan };
+  return { ...out, v: { ...plan, program: { ...program, workouts, ...(benchmarks ? { benchmarks } : {}) } } as Plan };
 }
 interface PlanNotes {
   set?: string;

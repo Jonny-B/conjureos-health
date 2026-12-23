@@ -329,7 +329,7 @@ interface Row {
 }
 const USUAL = {
   log: 20, edit: 6, remove: 6, clear: 2, weight: 4, goals: 2, tick: 5, override: 4, plan: 1, endPlan: 0.5, workout: 2, planEdit: 1,
-  units: 1, body: 1, answers: 1, reload: 5, tab: 2, close: 3, offline: 4, online: 7, back: 5, front: 8, flaky: 2, lose: 0, withdraw: 0, agree: 0,
+  units: 1, body: 1, answers: 1, told: 0, reload: 5, tab: 2, close: 3, offline: 4, online: 7, back: 5, front: 8, flaky: 2, lose: 0, withdraw: 0, agree: 0,
 };
 
 let problems: string[] = [];
@@ -461,6 +461,10 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
         note(`workout ${plan.id} ${w}`, !!done);
         const program = { ...rest, workouts: workouts.map((x, k) => (k === w ? { id: x.id, ...(done ? { completedAt: done } : {}) } : x)) };
         savePlan({ ...plan, program } as unknown as Plan);
+      } else if (act === "told" && plan) {
+        const last = Date.parse((plan as { safety?: { answeredAt: string } }).safety?.answeredAt ?? "") || 0;
+        note(`told ${plan.id}`);
+        savePlan({ ...plan, safety: { answeredAt: new Date(Math.max(dev.time(), last + 1)).toISOString(), v } } as unknown as Plan);
       } else if (act === "units") {
         const units = profile.units === "metric" ? "imperial" : "metric";
         note("units", units);
@@ -555,6 +559,8 @@ function judge(s: StoreShape, did: Did[], tolerance: number): void {
   if (s.plan) {
     const { id, program } = s.plan as unknown as { id: string; program: { workouts: { completedAt?: string }[] } };
     check(`plan ${id}`, s.plan.endDate, of(`plan ${id}`));
+    const told = of(`told ${id}`);
+    if (told.length) check(`told ${id}`, (s.plan as unknown as { safety?: { v: number } }).safety?.v, told);
     program.workouts.forEach((w, i) => {
       const what = `workout ${id} ${i}`;
       if (of(what).length) check(what, !!w.completedAt, of(what), false);
@@ -578,6 +584,7 @@ const ROWS: Record<string, Row> = {
   "a device that never returns": { devices: 3, joins: true, more: { lose: 5, offline: 0, back: 0 } },
   "two tabs": { devices: 2, flaky: true, hurry: 0.1, more: { tab: 14, close: 8, reload: 8, flaky: 8 } },
   plans: { more: { plan: 6, endPlan: 3, workout: 16, planEdit: 5, log: 5 } },
+  "the safety answers on a plan": { more: { plan: 4, told: 16, planEdit: 16, offline: 8, answers: 0, log: 0, edit: 0, remove: 0 } },
   "the facts of a day": { more: { tick: 20, override: 20, log: 5 } },
   "the agreement withdrawn and given again": { more: { withdraw: 8, agree: 14 } },
   "units, body numbers and safety answers, on a new device before its files": { joins: true, more: { units: 10, body: 8, answers: 8, log: 5 } },

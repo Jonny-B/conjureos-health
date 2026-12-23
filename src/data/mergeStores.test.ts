@@ -60,13 +60,18 @@ describe("mergeStores", () => {
     // A thousand random histories of three devices that exchange at random.
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    let clock = 0;
+    const answers = () =>
+      rnd(2)
+        ? { safety: { pregnant: !!rnd(2), injuries: ["x", "y", "z"].filter(() => rnd(2)), ...(rnd(3) ? { answeredAt: iso(clock) } : {}) }, ...(rnd(2) ? { safetyAsked: true } : { safetyOpen: { injuries: [`${rnd(3)}`] } }) }
+        : {};
     for (let round = 0; round < 1000; round++) {
       const devices: StoreShape[] = [EMPTY, EMPTY, EMPTY].map(withNotes);
       let now = T0;
       for (let step = 0; step < 14; step++) {
         now += rnd(20 * MIN);
         const d = rnd(3);
-        const clock = now + [0, 4 * MIN, -3 * MIN][d]!;
+        clock = now + [0, 4 * MIN, -3 * MIN][d]!;
         const id = `w${rnd(4)}`;
         const date = iso(T0 - rnd(3) * DAY).slice(0, 10);
         const act = rnd(13);
@@ -86,7 +91,7 @@ describe("mergeStores", () => {
                   if (act === 9) s.profile = rnd(5) ? { ...(s.profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const }), units: rnd(2) ? "metric" : "imperial" } : null;
                   if (act === 9 && s.profile && rnd(2)) s.profile = { ...s.profile, ...(rnd(2) ? { age: 20 + rnd(9), safety: { pregnant: !!rnd(2), answeredAt: iso(clock), ageGiven: true } } : { weightKg: 60 + rnd(9) }) } as Profile;
                   if (act === 10) s.plan = rnd(4) ? plan(`p${rnd(3)}`, {}, { createdAt: iso(clock) }) : null;
-                  if (act === 11 && s.plan) s.plan = plan(s.plan.id, { [rnd(2) ? "a" : "b"]: rnd(3) && clock }, { createdAt: s.plan.createdAt, goalText: `${rnd(3)}` });
+                  if (act === 11 && s.plan) s.plan = plan(s.plan.id, { [rnd(2) ? "a" : "b"]: rnd(3) && clock }, { createdAt: s.plan.createdAt, goalText: `${rnd(3)}`, ...answers() });
                   if (act === 12) s.dayLogs[date] = { date, goalsCompleted: ["x", "y"].filter(() => rnd(2)), wearableKcalOverrides: rnd(2) ? { [`k${rnd(2)}`]: rnd(9) } : undefined };
                 });
       }
@@ -165,6 +170,48 @@ describe("mergeStores", () => {
     const all = merged(change(both, T0 + MIN, measured(10, T0 + MIN)), change(both, T0 + 2 * MIN, measured(12, T0 + 2 * MIN)));
     const m = (all.plan as unknown as { program: { benchmarks: { history: { value: number }[] }[] } }).program.benchmarks[0]!;
     expect(m.history.map((h) => h.value)).toEqual([10, 12]);
+  });
+
+  describe("the safety answers on a plan", () => {
+    const no = { ageBand: "18_39", pregnant: false, cardiacFlag: false, injuries: [] as string[] };
+    const answer = (s: StoreShape, at: number, over: object, asked: object = { safetyAsked: true }) =>
+      change(s, at, (d) => (d.plan = { ...d.plan, safety: { ...no, ...over }, ...asked } as unknown as Plan));
+    const edit = (s: StoreShape, at: number, over: object) => change(s, at, (d) => (d.plan = { ...d.plan, ...over } as Plan));
+    const [nine, fivePast] = [T0, T0 + 5 * MIN];
+    const both = change(EMPTY, T0 - DAY, (s) => (s.plan = plan("p", {}, { safety: no })));
+
+    it("stay when the other device, which had not seen them, saves the plan five minutes later", () => {
+      const told = { pregnant: true, answeredAt: iso(nine) };
+      const phone = answer(both, nine, told);
+      const computer = edit(both, fivePast, { goalText: "calibrated" });
+      expect(merged(phone, computer).plan).toMatchObject({ goalText: "calibrated", safety: told, safetyAsked: true });
+      // And the other way round: answered at five past, saved at nine.
+      const saved = edit(both, nine, { goalText: "calibrated" });
+      const since = answer(both, fivePast, { ...told, answeredAt: iso(fivePast) });
+      expect(merged(since, saved).plan).toMatchObject({ safety: { pregnant: true }, safetyAsked: true });
+    });
+
+    it("are the last ones given, a no after a yes too, with what is still to be asked", () => {
+      const yes = answer(both, nine, { injuries: ["knee"], pregnant: true, answeredAt: iso(nine) }, { safetyOpen: { injuries: ["back"] } });
+      const later = answer(yes, fivePast, { answeredAt: iso(fivePast) }, { safetyAsked: true, safetyOpen: undefined });
+      const all = merged(later, edit(yes, fivePast + MIN, { goalText: "longer" }));
+      expect(all.plan).toMatchObject({ goalText: "longer", safety: { pregnant: false, injuries: [] }, safetyAsked: true });
+      expect(all.plan).not.toHaveProperty("safetyOpen");
+      const open = merged(yes, edit(both, fivePast, { goalText: "longer" })).plan;
+      expect(open).toMatchObject({ safety: { pregnant: true, injuries: ["knee"] }, safetyOpen: { injuries: ["back"] } });
+      expect(open).not.toHaveProperty("safetyAsked");
+    });
+
+    it("with a time stand over ones without; of two without, all that is to be careful about is kept", () => {
+      const undated = answer(both, fivePast, { cardiacFlag: true, injuries: ["knee", "back"] }, {});
+      expect(merged(answer(both, nine, { pregnant: true, answeredAt: iso(nine) }), undated).plan).toMatchObject({
+        safety: { pregnant: true, cardiacFlag: false, injuries: [] },
+      });
+      const other = answer(both, nine, { pregnant: true, injuries: ["wrist", "back"] }, {});
+      expect(merged(other, undated).plan).toMatchObject({
+        safety: { pregnant: true, cardiacFlag: true, injuries: ["back", "knee", "wrist"] },
+      });
+    });
   });
 
   it("each fact of a day is as it was last changed, also when the other device changed another later", () => {
