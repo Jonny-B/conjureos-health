@@ -5,11 +5,12 @@
  * an entry saved with nothing changed (H25). Typed key by key into the real
  * screens.
  */
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_GOALS, type DiaryEntry, type FoodItem } from "../types";
-import { parseTyped } from "../components/NumberField";
+import { NumberField, parseTyped } from "../components/NumberField";
+import { AgeField } from "../components/PlanFields";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,6 +111,46 @@ describe("the calorie and macro boxes (H9)", () => {
     expect(parseTyped("1,200.5")).toBe(1200.5);
     expect(parseTyped("82,5")).toBe(82.5);
     expect(parseTyped("1,20")).toBe(1.2);
+  });
+});
+
+describe("a small amount with a comma, and pasted numbers (Health review 6, nits 1 and 2)", () => {
+  it("reads 0,125 and 0,333 as less than one", async () => {
+    await openGranola();
+    for (const [typed, kept] of [["0,125", 0.125], ["0,333", 0.333]] as const) {
+      expect(parseTyped(typed)).toBe(kept);
+      await type("Servings", typed);
+      // The box itself keeps two places.
+      expect(Number(box("Servings").value)).toBeCloseTo(kept, 1);
+    }
+    await tap("Add to Lunch");
+    expect(diary[0]!.quantity).toBeCloseTo(0.333, 2);
+  });
+
+  it.each([[" 1.5", 1.5], ["1.5 ", 1.5], ["1 200", 1200], ["1\u00a0200", 1200], ["1.234,5", 1234.5], ["1,200.5", 1200.5]])(
+    "takes %j pasted in",
+    async (pasted, value) => {
+      const seen: (number | undefined)[] = [];
+      await act(async () => root.render(<NumberField value={undefined} decimals={1} onChange={(n) => seen.push(n)} aria-label="n" />));
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box("n"), pasted);
+        box("n").dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(seen).toEqual([value]);
+    },
+  );
+
+  it("does not make someone of 17.9 eighteen", async () => {
+    let age: number | undefined;
+    const Field = () => {
+      const [n, setN] = useState<number | undefined>();
+      age = n;
+      return <AgeField age={n} onChange={setN} />;
+    };
+    await act(async () => root.render(<Field />));
+    await type("Age", "17,9");
+    expect(age).toBe(17);
+    expect(box("Age").value).toBe("17");
   });
 });
 

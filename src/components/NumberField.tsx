@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Digits with one point or comma, or "1,200" with commas between thousands. */
-const NUMERIC_SHAPE = /^(\d*([.,]\d*)?|\d{1,3}(,\d{3})+(\.\d*)?)$/;
+/** Digits with one point or comma, or "1,200" with commas between thousands.
+ *  Nothing starts a thousand with a 0, so "0,125" is an eighth. */
+const NUMERIC_SHAPE = /^(\d*([.,]\d*)?|[1-9]\d{0,2}(,\d{3})+(\.\d*)?)$/;
 
 /** What typed text means as a number. A comma is a decimal point ("82,5"),
  *  except before a group of three ("1,200"). NaN when it is not a number. */
 export function parseTyped(text: string): number {
-  return Number(/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(text) ? text.replace(/,/g, "") : text.replace(",", "."));
+  return Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(text) ? text.replace(/,/g, "") : text.replace(",", "."));
+}
+
+/** Pasted text as the box takes it: no spaces around it or before a group of
+ *  three ("1 200"), and "1.234,5" as 1234.5. */
+function tidy(text: string): string {
+  const s = text.trim().replace(/(\d)\s(?=\d{3}(\D|$))/g, "$1");
+  return /^[1-9]\d{0,2}(\.\d{3})+,\d*$/.test(s) ? s.replace(/\./g, "").replace(",", ".") : s;
 }
 
 interface Props {
@@ -18,6 +26,8 @@ interface Props {
   /** Decimal places kept on blur (default 0 = whole numbers). Weight fields
    *  pass 1 so a typed 182.4 isn't silently rounded to 182 when leaving. */
   decimals?: number;
+  /** Drop what is past those places instead of rounding: nobody of 17.9 is 18. */
+  roundDown?: boolean;
   className?: string;
   placeholder?: string;
   "aria-label"?: string;
@@ -33,7 +43,7 @@ interface Props {
  * nobody typed in is never rounded or reported, so a value more exact than the
  * one shown survives a visit.
  */
-export function NumberField({ value, onChange, min, max, decimals = 0, className = "text-input", placeholder, "aria-label": ariaLabel }: Props) {
+export function NumberField({ value, onChange, min, max, decimals = 0, roundDown = false, className = "text-input", placeholder, "aria-label": ariaLabel }: Props) {
   const [raw, setRaw] = useState<string>(value != null ? String(value) : "");
   // Whether the field is currently being edited. Prop→field resync is suppressed
   // while focused (see below).
@@ -79,7 +89,7 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
       return;
     }
     const p = 10 ** decimals;
-    n = Math.round(n * p) / p;
+    n = (roundDown ? Math.floor(n * p) : Math.round(n * p)) / p;
     if (min != null) n = Math.max(min, n);
     if (max != null) n = Math.min(max, n);
     setRaw(String(n));
@@ -96,7 +106,7 @@ export function NumberField({ value, onChange, min, max, decimals = 0, className
       aria-label={ariaLabel}
       onFocus={() => setFocused(true)}
       onChange={(e) => {
-        const v = e.target.value;
+        const v = tidy(e.target.value);
         // Allow only a numeric shape; empty allowed.
         if (NUMERIC_SHAPE.test(v)) {
           typedIn.current = true;

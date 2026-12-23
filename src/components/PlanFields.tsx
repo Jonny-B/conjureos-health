@@ -16,6 +16,10 @@ export const SEX_LABELS: Record<Sex, string> = {
   not_shared: "Not Shared",
 };
 
+/** The weights the app takes, wherever one is typed. */
+export const MIN_WEIGHT_KG = 25;
+export const MAX_WEIGHT_KG = 400;
+
 const DIRECTION_LABELS: Record<GoalDirection, string> = {
   lose: "Lose weight",
   maintain: "Maintain",
@@ -70,8 +74,8 @@ export function BodyStatsFields({
           <span>Weight ({weightUnit(units)})</span>
           <NumberField
             value={weightKg == null ? undefined : weightToDisplay(weightKg, units)}
-            min={weightToDisplay(25, units)}
-            max={weightToDisplay(400, units)}
+            min={weightToDisplay(MIN_WEIGHT_KG, units)}
+            max={weightToDisplay(MAX_WEIGHT_KG, units)}
             decimals={1}
             onChange={(n) => onWeightKg(n == null ? undefined : Math.round(weightToKg(n, units) * 100) / 100)}
             aria-label="Weight"
@@ -226,8 +230,8 @@ export function GoalWeightField({
       <span>Goal weight ({weightUnit(units)}){optional ? " — optional" : ""}</span>
       <NumberField
         value={goalWeightKg == null ? undefined : weightToDisplay(goalWeightKg, units)}
-        min={weightToDisplay(25, units)}
-        max={weightToDisplay(400, units)}
+        min={weightToDisplay(MIN_WEIGHT_KG, units)}
+        max={weightToDisplay(MAX_WEIGHT_KG, units)}
         decimals={1}
         onChange={(n) => onChange(n == null ? undefined : Math.round(weightToKg(n, units) * 100) / 100)}
         aria-label="Goal weight"
@@ -247,17 +251,21 @@ export function AgeField({ age, onChange }: { age: number | undefined; onChange:
   return (
     <label className="field">
       <span>Age</span>
-      <NumberField value={age} min={10} max={120} onChange={onChange} aria-label="Age" />
+      <NumberField value={age} min={10} max={120} roundDown onChange={onChange} aria-label="Age" />
     </label>
   );
 }
 
-/** Biological-sex picker for the BMR estimate, including "prefer not to say". */
-export function SexField({ sex, onChange }: { sex: Sex; onChange: (s: Sex) => void }) {
+/** Biological-sex picker for the BMR estimate, including "prefer not to say".
+ *  Starts unanswered: a default would be read as the person's own choice. */
+export function SexField({ sex, onChange }: { sex: Sex | undefined; onChange: (s: Sex) => void }) {
   return (
     <label className="field">
       <span>Sex</span>
-      <select className="select" value={sex} onChange={(e) => onChange(e.target.value as Sex)}>
+      <select className="select" value={sex ?? ""} onChange={(e) => onChange(e.target.value as Sex)}>
+        <option value="" disabled>
+          Choose
+        </option>
         {(Object.keys(SEX_LABELS) as Sex[]).map((s) => (
           <option key={s} value={s}>
             {SEX_LABELS[s]}
