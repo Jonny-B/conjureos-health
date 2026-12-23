@@ -17,6 +17,7 @@
 import type { DiaryEntry, FoodItem, MealType } from "../types";
 import { getRepository } from "../data/repository";
 import { shiftDate, todayISO } from "./diary";
+import { correctionsAsLogged, literalKey } from "./foods/foodSearch";
 import { offerAgain } from "./foods/usda";
 
 /** A food the user logged recently, with the quantity they last used — so
@@ -40,18 +41,7 @@ interface Options {
  * macros AND the same quantity. Quantity is part of the key on purpose.
  */
 function signature(entry: DiaryEntry): string {
-  const f = entry.food;
-  const p = f.perServing;
-  return [
-    f.name.trim().toLowerCase(),
-    (f.brand ?? "").trim().toLowerCase(),
-    f.servingSize.trim().toLowerCase(),
-    Math.round(p.calories),
-    Math.round(p.protein),
-    Math.round(p.carbs),
-    Math.round(p.fat),
-    entry.quantity,
-  ].join("|");
+  return `${literalKey(entry.food)}|${entry.quantity}`;
 }
 
 /**
@@ -80,10 +70,12 @@ export async function recentFoodsForMeal(
     .filter((e) => e.meal === meal && !e.excludeFromQuickAdd)
     .sort((a, b) => (a.loggedAt < b.loggedAt ? 1 : a.loggedAt > b.loggedAt ? -1 : 0));
 
+  const corrected = await correctionsAsLogged();
   const seen = new Set<string>();
   const out: RecentFood[] = [];
   for (const logged of entries) {
-    const food = offerAgain(logged.food);
+    const right = offerAgain(logged.food);
+    const food = right && corrected(right);
     if (!food) continue;
     const e = { ...logged, food };
     const sig = signature(e);

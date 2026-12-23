@@ -80,6 +80,14 @@ export async function saveCustomFood(input: CustomFoodInput): Promise<FoodItem |
   return ok ? food : null;
 }
 
+/** Put a corrected version in place of the saved food with the same id, if there is one. */
+export async function replaceCustomFood(food: FoodItem): Promise<void> {
+  const file = await load();
+  if (!file.foods.some((f) => f.id === food.id)) return;
+  const next: CustomFoodsFile = { ...file, foods: file.foods.map((f) => (f.id === food.id ? food : f)) };
+  await persist("your food", writeJsonOrThrow(CUSTOM_FOODS_PATH, next));
+}
+
 export async function listCustomFoods(): Promise<FoodItem[]> {
   return (await load()).foods;
 }

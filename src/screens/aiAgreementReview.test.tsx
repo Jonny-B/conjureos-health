@@ -81,11 +81,11 @@ const KNOWN: FoodItem = {
   servingSize: "1 bar",
 };
 const lookupBarcode = vi.fn<(code: string) => Promise<FoodItem | null>>();
-const rememberCorrection = vi.fn<(code: string, food: FoodItem) => Promise<void>>();
+const rememberCorrection = vi.fn<(wrong: FoodItem, food: FoodItem) => Promise<FoodItem>>();
 vi.mock("../features/foods/foodSearch", async (orig) => ({
   ...(await orig<typeof import("../features/foods/foodSearch")>()),
   lookupBarcode: (code: string) => lookupBarcode(code),
-  rememberCorrection: (code: string, food: FoodItem) => rememberCorrection(code, food),
+  rememberCorrection: (wrong: FoodItem, food: FoodItem) => rememberCorrection(wrong, food),
 }));
 // Sending a reviewed food in to the shared food database.
 const contribute = vi.fn();
@@ -118,7 +118,7 @@ beforeEach(async () => {
   lookupBarcode.mockReset();
   lookupBarcode.mockImplementation(async () => null);
   rememberCorrection.mockReset();
-  rememberCorrection.mockImplementation(async () => {});
+  rememberCorrection.mockImplementation(async (_wrong, food) => food);
   contribute.mockReset();
   contribute.mockImplementation(async () => ({ ok: true }));
   for (const k of Object.keys(files)) delete files[k];

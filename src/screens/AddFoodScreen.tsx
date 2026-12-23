@@ -170,11 +170,11 @@ export function AddFoodScreen({
       <FixFlow
         food={fixing.food}
         onFixed={async (food) => {
-          // Local first: the user's numbers win on their own device whatever
-          // the community DB decides to do with the submission.
-          if (food.barcode) await rememberCorrection(food.barcode, food);
+          // The user's numbers win for them, whatever the community DB decides
+          // to do with the submission.
+          const mine = await rememberCorrection(fixing.food, food);
           setFixing(null);
-          setSelected({ food });
+          setSelected({ food: mine });
         }}
         onCancel={() => setFixing(null)}
       />

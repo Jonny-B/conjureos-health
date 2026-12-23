@@ -119,9 +119,10 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
           <p>
             <strong>Barcodes and food search</strong> look up the food in the shared ConjureOS
             food database, then in Open Food Facts and USDA FoodData Central. Only the barcode or
-            the search words are sent, nothing about you. If you add a food to the shared
-            database, it is linked to your account so we can stop abuse; other people can find
-            the food, but never see who added it.
+            the search words are sent, nothing about you. When you correct a food, or save one
+            read from a photo of its package, it is also sent to the shared database and linked
+            to your account so we can stop abuse. Other people see it only if we approve it, and
+            never see who added it.
           </p>
 
           <h4>To other apps on ConjureOS, when you allow them</h4>

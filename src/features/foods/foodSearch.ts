@@ -15,11 +15,13 @@
  */
 
 import type { FoodItem } from "../../types";
-import { readJson, writeJson } from "../../bridge/vfs";
+import { readJson, writeJson, writeJsonOrThrow } from "../../bridge/vfs";
+import { newId } from "../../data/id";
+import { persist } from "../../data/saveFailure";
 import * as off from "./openFoodFacts";
 import * as usda from "./usda";
 import * as conjure from "./conjureHealthDb";
-import { searchCustomFoods } from "./customFoods";
+import { replaceCustomFood, searchCustomFoods } from "./customFoods";
 import { LookupUnansweredError, type SearchProvider } from "./http";
 
 const CACHE_PATH = "food-cache.json";
@@ -32,15 +34,15 @@ interface BarcodeCache {
   /** Set once `entries` holds only what the note on `loadCache` allows. */
   checked?: true;
   /**
-   * barcode -> the user's own corrected food, from the "Looks wrong" flow.
+   * The user's own corrected foods, from the "Looks wrong" flow, under every
+   * key `correctionKeys` gives for the food each one replaces.
    *
    * Kept apart from `entries` and consulted ahead of it because these are the
    * only numbers in the cache the user vouched for personally. They must
-   * outlive any provider refresh: today a correction we push to the community
-   * DB stops being served (a user_manual row isn't public until promoted) and
-   * the next lookup re-backfills the bad upstream figures straight over it. So
-   * the local copy is what actually makes a fix stick for the person who made
-   * it, whatever the server decides to do with it.
+   * outlive any provider refresh: a correction we push to the community DB is
+   * not served until it is approved, and the next lookup brings the bad
+   * upstream figures back. So this copy is what makes a fix stick for the
+   * person who made it, whatever the server decides to do with it.
    */
   corrections?: Record<string, FoodItem>;
 }
@@ -110,23 +112,84 @@ export async function lookupBarcode(barcode: string, signal?: AbortSignal): Prom
   return null;
 }
 
-/**
- * Remember the user's correction for a barcode so their next scan of the same
- * item returns the fixed numbers instead of the provider's.
- *
- * This is local and unconditional — separate from `contribute()`, which offers
- * the same correction to everyone else and may be queued for moderation or
- * refused outright. One person fixing their own pantry must not depend on that.
- */
-export async function rememberCorrection(barcode: string, food: FoodItem): Promise<void> {
-  const code = barcode.replace(/\D/g, "");
-  if (!code) return;
-  const c = await loadCache();
-  c.corrections = { ...(c.corrections ?? {}), [code]: food };
-  // Drop any stale provider answer for the same code so there is one truth.
-  delete c.entries[code];
-  await writeJson(CACHE_PATH, c);
+/** A food as it reads on screen: same name, brand, serving and numbers. */
+export function literalKey(f: FoodItem): string {
+  const p = f.perServing;
+  return [
+    f.name.trim().toLowerCase(),
+    (f.brand ?? "").trim().toLowerCase(),
+    f.servingSize.trim().toLowerCase(),
+    Math.round(p.calories),
+    Math.round(p.protein),
+    Math.round(p.carbs),
+    Math.round(p.fat),
+  ].join("|");
 }
+
+const digits = (barcode: string | undefined) => (barcode ?? "").replace(/\D/g, "");
+
+/** Every way a food comes back: scanned, searched, or out of the diary. */
+const correctionKeys = (f: FoodItem): string[] =>
+  [digits(f.barcode), `${f.source}:${f.id}`, `as:${literalKey(f)}`].filter(Boolean);
+
+/**
+ * Keep the user's corrected version of `wrong` and use it from now on, and
+ * return it. Foods without a barcode are kept by who listed them and under
+ * what id (bug hunt D8 H19).
+ *
+ * This is separate from `contribute()`, which offers the same correction to
+ * everyone else and may be queued or refused. One person fixing their own
+ * pantry must not depend on that.
+ */
+export async function rememberCorrection(wrong: FoodItem, fixed: FoodItem): Promise<FoodItem> {
+  // The numbers are the user's now, so the food is too.
+  const own = wrong.source === "custom";
+  const mine: FoodItem = { ...fixed, id: own ? wrong.id : newId(), source: "custom" };
+  // One they typed in themselves is changed where it is saved, so a new name
+  // is searchable.
+  if (own) await replaceCustomFood(mine);
+  const c = await loadCache();
+  const corrections = { ...(c.corrections ?? {}) };
+  // Correcting a correction replaces it wherever it stood in.
+  for (const [key, food] of Object.entries(corrections)) {
+    if (food.id === wrong.id && food.source === wrong.source) corrections[key] = mine;
+  }
+  for (const key of [...correctionKeys(wrong), digits(fixed.barcode)]) {
+    if (key) corrections[key] = mine;
+  }
+  c.corrections = corrections;
+  // Drop any stale provider answer for the same code so there is one truth.
+  delete c.entries[digits(mine.barcode)];
+  await persist("your correction", writeJsonOrThrow(CACHE_PATH, c));
+  return mine;
+}
+
+/** The user's corrected version of a food, or the food itself. */
+export async function loadCorrections(): Promise<(f: FoodItem) => FoodItem> {
+  const { corrections = {} } = await loadCache();
+  return (f) => {
+    const key = correctionKeys(f).find((k) => Object.prototype.hasOwnProperty.call(corrections, k));
+    return key ? corrections[key]! : f;
+  };
+}
+
+/**
+ * The same for a food out of the diary, matched only as it was logged, since a
+ * logged food can have been edited by hand. Null when the corrected serving
+ * differs, because the logged amount no longer means the same.
+ */
+export async function correctionsAsLogged(): Promise<(f: FoodItem) => FoodItem | null> {
+  const { corrections = {} } = await loadCache();
+  return (f) => {
+    const fixed = corrections[`as:${literalKey(f)}`];
+    if (!fixed) return f;
+    return fixed.servingSize === f.servingSize ? fixed : null;
+  };
+}
+
+/** Each food once, by its first place in the list. */
+const unique = (foods: FoodItem[]): FoodItem[] =>
+  foods.filter((f, i) => foods.findIndex((o) => o.id === f.id && o.source === f.source) === i);
 
 /**
  * Weighted merge that front-loads `primary`, taking `pw` from it for every `sw`
@@ -272,8 +335,10 @@ export async function searchFoods(
   } catch {
     mine = [];
   }
-  if (mine.length > 0 && !signal?.aborted) onPartial?.(mine);
-  const merged = () => [...mine, ...mergeUsFirst(usdaResults, offResults, 2, 1)].slice(0, limit);
+  const corrected = await loadCorrections();
+  const own = (foods: FoodItem[]) => unique(foods.map(corrected));
+  if (mine.length > 0 && !signal?.aborted) onPartial?.(own(mine));
+  const merged = () => own([...mine, ...mergeUsFirst(usdaResults, offResults, 2, 1)]).slice(0, limit);
 
   // One wait shared by both providers, started only if one of them has to be
   // asked.

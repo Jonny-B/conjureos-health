@@ -128,8 +128,8 @@ export function EditableNutritionPreview({
     setSave({
       phase: "failed",
       message: isFix
-        ? "Saved on your device. We couldn't send your correction in this time."
-        : "Logged to your diary. We couldn't share your edit with the community this time.",
+        ? "Your correction is kept. We couldn't send it to the shared food database this time."
+        : "We couldn't send this to the shared food database this time. You can still log it.",
     });
     advanceTimer.current = window.setTimeout(() => onConfirm(food), 900);
   };
@@ -167,8 +167,8 @@ export function EditableNutritionPreview({
         </div>
         <div className="notice-ai-body">
           {isFix
-            ? "Copy the numbers off the nutrition label for one serving. We'll log your version from now on, and send it in so the next person who scans this gets it right."
-            : "Double-check the numbers before you save, especially the serving size (that is where vision models trip up most often). Anything you fix here teaches Conjure, so the next person who scans this gets it right."}
+            ? "Copy the numbers off the nutrition label for one serving. Your version is used from now on. It is also sent to the shared food database, where other people see it only if we approve it."
+            : "Double-check the numbers before you save, especially the serving size (that is where vision models trip up most often). What you save is also sent to the shared food database, where other people see it only if we approve it."}
         </div>
         {warningNote && <div className="notice-ai-note muted small">{warningNote}</div>}
       </div>
@@ -280,7 +280,7 @@ export function EditableNutritionPreview({
 
       <div className="estimate-source muted small">
         {isFix
-          ? "Your correction. It replaces this item on your device straight away; sharing it with everyone else takes a review first."
+          ? "Your correction. It replaces this item for you straight away. Other people see it only if we approve it."
           : isFront
             ? `Estimated from a front-of-package photo (confidence ${aiConfidence.toFixed(1)}).`
             : `Read from a nutrition-label photo (confidence ${aiConfidence.toFixed(1)}).`}
