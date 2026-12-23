@@ -142,12 +142,13 @@ export function SleepSheet({
             </div>
           )}
 
-          <div className="field">
+          <div className="field" role="group" aria-label="How rested? 1 to 5, optional">
             <span>How rested? (optional)</span>
             <div className="wb-chips">
               {QUALITY.map((q) => (
                 <button
                   key={q}
+                  aria-pressed={quality === q}
                   className={`chip-btn${quality === q ? " active" : ""}`}
                   onClick={() => setQuality(quality === q ? undefined : q)}
                 >

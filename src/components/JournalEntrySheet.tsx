@@ -267,12 +267,13 @@ export function JournalEntrySheet({
                 <span>What was it?</span>
                 <input className="text-input" value={label} onChange={(e) => setLabel(e.target.value)} />
               </label>
-              <div className="field">
+              <div className="field" role="group" aria-label="How bad? 1 barely noticed, 5 severe">
                 <span>How bad?</span>
                 <div className="wb-chips">
                   {SEVERITY.map((n) => (
                     <button
                       key={n}
+                      aria-pressed={severity === n}
                       className={`chip-btn${severity === n ? " active" : ""}`}
                       onClick={() => setSeverity(severity === n ? undefined : n)}
                     >

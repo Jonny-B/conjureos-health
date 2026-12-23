@@ -128,7 +128,13 @@ export function SettingsSheet({
           <Field label="Units">
             <div className="chip-row">
               {(["metric", "imperial"] as const).map((u) => (
-                <button key={u} type="button" className={`chip${units === u ? " active" : ""}`} onClick={() => void setUnits(u)}>
+                <button
+                  key={u}
+                  type="button"
+                  aria-pressed={units === u}
+                  className={`chip${units === u ? " active" : ""}`}
+                  onClick={() => void setUnits(u)}
+                >
                   {u === "metric" ? "Metric (kg, cm)" : "Imperial (lb, in)"}
                 </button>
               ))}
@@ -297,10 +303,10 @@ export function SettingsSheet({
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="field">
+    <div className="field" role="group" aria-label={label}>
       <span>{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 

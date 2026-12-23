@@ -70,6 +70,7 @@ export function SymptomSheet({
             {COMMON_SYMPTOMS.map((s) => (
               <button
                 key={s}
+                aria-pressed={label === s}
                 className={`chip-btn${label === s ? " active" : ""}`}
                 onClick={() => setLabel(s)}
               >
@@ -92,12 +93,13 @@ export function SymptomSheet({
             />
           </label>
 
-          <div className="field">
+          <div className="field" role="group" aria-label="How bad? 1 barely noticed, 5 severe, optional">
             <span>How bad? (optional)</span>
             <div className="wb-chips">
               {SEVERITY.map((n) => (
                 <button
                   key={n}
+                  aria-pressed={severity === n}
                   className={`chip-btn${severity === n ? " active" : ""}`}
                   onClick={() => setSeverity(severity === n ? undefined : n)}
                 >

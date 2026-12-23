@@ -37,7 +37,13 @@ export function UnitsToggle({
   return (
     <div className="chip-row units-toggle">
       {(["metric", "imperial"] as const).map((u) => (
-        <button key={u} type="button" className={`chip${units === u ? " active" : ""}`} onClick={() => onChange(u)}>
+        <button
+          key={u}
+          type="button"
+          aria-pressed={units === u}
+          className={`chip${units === u ? " active" : ""}`}
+          onClick={() => onChange(u)}
+        >
           {u === "metric" ? "Metric" : "Imperial"}
         </button>
       ))}
@@ -64,10 +70,11 @@ export function BodyStatsFields({
 }) {
   return (
     <div className="body-stats">
-      <label className="field">
+      {/* Not a <label>: that would name the first button "Units" alone. */}
+      <div className="field" role="group" aria-label="Units">
         <span>Units</span>
         <UnitsToggle units={units} onChange={onUnits} />
-      </label>
+      </div>
       <div className="body-stats-row">
         <HeightField units={units} heightCm={heightCm} onChange={onHeightCm} />
         <label className="field">

@@ -7,7 +7,7 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_GOALS, type FoodItem } from "../types";
+import { DEFAULT_GOALS, DEFAULT_PROFILE, type FoodItem } from "../types";
 import { __resetRepository, getRepository } from "../data/repository";
 import { vfs } from "../bridge/vfs";
 import { loadDayJournal } from "../features/journal";
@@ -20,6 +20,7 @@ import { SymptomSheet } from "../components/SymptomSheet";
 import { ExerciseScreen } from "./ExerciseScreen";
 import { MealDetailScreen } from "./MealDetailScreen";
 import { SettingsSheet } from "./SettingsSheet";
+import { WizardScreen } from "./WizardScreen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 Element.prototype.scrollIntoView = () => {};
@@ -163,5 +164,49 @@ describe("an entry deleted while its editor is open", () => {
     for (const s of await repo.listWorkoutSessions()) await repo.removeWorkoutSession(s.id);
     await tap("Save");
     expect(alert()).toBe(GONE);
+  });
+});
+
+describe("buttons that stand for a choice say so (live finding L27)", () => {
+  /** Every button drawn as a chip, with whether it says it is chosen. */
+  const chips = () =>
+    [...container.querySelectorAll('[class="chip"], [class="chip active"], .chip-btn')].map((b) => [
+      b.closest('[role="group"]')?.getAttribute("aria-label"),
+      b.textContent,
+      b.getAttribute("aria-pressed"),
+    ]);
+
+  it("units, in Settings, each under its own name", async () => {
+    await render(<SettingsSheet goals={DEFAULT_GOALS} profile={null} onClose={none} onSave={none} />);
+    expect(chips()).toEqual([
+      ["Units", "Metric (kg, cm)", "true"],
+      ["Units", "Imperial (lb, in)", "false"],
+    ]);
+    expect(container.querySelector("label button")).toBeNull();
+  });
+
+  it("how rested, and how bad", async () => {
+    await render(<SleepSheet date={DAY} existing={null} onClose={none} onSaved={none} />);
+    await tap("3");
+    expect(chips().map((c) => c[2])).toEqual(["false", "false", "true", "false", "false"]);
+    await render(<SymptomSheet date={DAY} onClose={none} onSaved={none} />);
+    await tap("Headache");
+    expect(chips().filter((c) => c[2] === "true").map((c) => c[1])).toEqual(["Headache"]);
+  });
+
+  it("units, activity and days, in the plan wizard", async () => {
+    const profile = { ...DEFAULT_PROFILE, age: 32, sex: "male" as const };
+    await render(<WizardScreen onComplete={none} profile={profile} />);
+    await tap("I understand");
+    await tap("Continue");
+    expect(chips()).toEqual([["Units", "Metric", "true"], ["Units", "Imperial", "false"]]);
+    expect(container.querySelector("label button")).toBeNull();
+    await tap("Continue");
+    await tap("3\u00d7 a week");
+    expect(chips().filter((c) => c[2] === "true").map((c) => c[0])).toEqual([
+      "How active is a typical day?",
+      "Want to move most days?",
+    ]);
+    expect(chips().every((c) => c[2] !== null)).toBe(true);
   });
 });

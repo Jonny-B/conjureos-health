@@ -204,6 +204,7 @@ export function JournalScreen({ units, nonce }: { units: Units; nonce: number })
               className={`cal-cell${date === selected ? " selected" : ""}${date === today ? " today" : ""}`}
               aria-label={dayLabel(date)}
               aria-current={date === today ? "date" : undefined}
+              aria-pressed={date === selected}
               disabled={date > today}
               onClick={() => setSelected(date)}
             >

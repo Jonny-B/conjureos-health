@@ -431,13 +431,14 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             hideStart={!editMode}
           />
 
-          <div className="field">
+          <div className="field" role="group" aria-label="How active is a typical day?">
             <span className="field-label">How active is a typical day?</span>
             <div className="chip-row">
               {EATER_ACTIVITY_OPTIONS.map((o) => (
                 <button
                   key={o.value}
                   type="button"
+                  aria-pressed={activityLevel === o.value}
                   className={`chip${activityLevel === o.value ? " active" : ""}`}
                   onClick={() => setActivityLevel(o.value)}
                 >
@@ -448,13 +449,14 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <span className="muted small field-hint">Used only to estimate your daily calories.</span>
           </div>
 
-          <div className="field">
+          <div className="field" role="group" aria-label="Want to move most days?">
             <span className="field-label">Want to move most days?</span>
             <div className="chip-row">
               {EXERCISE_DAY_OPTIONS.map((d) => (
                 <button
                   key={d}
                   type="button"
+                  aria-pressed={weeklyExerciseDays === d}
                   className={`chip${weeklyExerciseDays === d ? " active" : ""}`}
                   onClick={() => setWeeklyExerciseDays(d)}
                 >
@@ -563,6 +565,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                   <input
                     className="text-input"
                     placeholder="e.g. more protein, easier breakfasts"
+                    aria-label="What should change?"
                     value={tweakText}
                     onChange={(e) => setTweakText(e.target.value)}
                   />
