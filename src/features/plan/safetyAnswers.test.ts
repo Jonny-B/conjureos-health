@@ -126,3 +126,51 @@ describe("an age under 18 on the profile", () => {
     expect(plan.goals.map((g) => g.label)).toEqual(LOGGING);
   });
 });
+
+describe("an answer another device gave while this one still showed the old ones (bug hunt D8, merge review)", () => {
+  const ctx = { currentProfile: person, currentGoals: DEFAULT_GOALS };
+  /** The phone said pregnant; this computer opened Edit plan before it heard. */
+  const saidOnThePhone = async () => {
+    const repo = await getRepository();
+    const safety = answers({ pregnant: true, answeredAt: new Date().toISOString() });
+    await repo.savePlan(planOf({ mode: "logging_only", targets: { dailyCalories: null }, safety }));
+    await repo.saveProfile({ ...person, safety });
+    return (await repo.getPlan())!;
+  };
+  const stored = async () => {
+    const repo = await getRepository();
+    return { plan: await repo.getPlan(), profile: await repo.getProfile() };
+  };
+
+  it("stays when only the end date changes here", async () => {
+    const phone = await saidOnThePhone();
+    const res = await modifyPlanInPlace(phone, { age: 32 }, { endDate: "2027-01-10", safety: answers() }, { ...ctx, seen: answers() });
+    expect(res.plan).toMatchObject({ endDate: "2027-01-10", mode: "logging_only", targets: { dailyCalories: null } });
+    const now = await stored();
+    expect(now.profile!.safety).toMatchObject({ pregnant: true, answeredAt: phone.safety.answeredAt });
+    expect(now.plan!.safety.pregnant).toBe(true);
+  });
+
+  it("stays beside one changed here", async () => {
+    const res = await modifyPlanInPlace(await saidOnThePhone(), { age: 32 }, { safety: answers({ cardiacFlag: true }) }, { ...ctx, seen: answers() });
+    expect(res.profile!.safety).toMatchObject({ pregnant: true, cardiacFlag: true });
+  });
+
+  it("stays when a new plan is built from the old screen, which then has no target", async () => {
+    await saidOnThePhone();
+    for (const seen of [answers(), null]) {
+      const res = await commitNewPlan(planOf({ id: "p2" }), { ...ctx, seen, body: { age: 32, weightKg: 70 } });
+      expect(res.plan).toMatchObject({ id: "p2", mode: "logging_only", targets: { dailyCalories: null }, safety: { pregnant: true } });
+      expect(res.plan.goals.map((g) => g.label)).toEqual(LOGGING);
+      expect(planTracksCalories(res.plan, res.profile)).toBe(false);
+      expect((await stored()).profile!.safety!.pregnant).toBe(true);
+    }
+  });
+
+  it("is taken back by someone who saw it and unticks it", async () => {
+    const phone = await saidOnThePhone();
+    const res = await modifyPlanInPlace(phone, { age: 32 }, { safety: answers() }, { ...ctx, seen: phone.safety });
+    expect(res.profile!.safety!.pregnant).toBe(false);
+    expect(res.profile!.safety!.answeredAt! > phone.safety.answeredAt!).toBe(true);
+  });
+});

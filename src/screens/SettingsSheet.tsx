@@ -1,12 +1,12 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { DEFAULT_PROFILE, type Goals, type Profile } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
-import { clearAllHistories, clearHistory, deleteEverything, visibleHistoryItems } from "../features/resetData";
 import { withSafetyAnswers } from "../features/plan/planService";
 import { HealthDataPolicy } from "../components/HealthDataPolicy";
+import { ResetHealthData } from "../components/ResetHealthData";
 import { useAiAgreement } from "../components/useAiAgreement";
 import {
   AI_AGREEMENT_NOT_SAVED,
@@ -21,7 +21,6 @@ import {
 } from "../features/aiConsent";
 import type { AiJournalConsent } from "../types";
 import { useDialog } from "../hooks/useDialog";
-import { useSureTap } from "../hooks/useSureTap";
 
 /**
  * Settings (the cog) — strictly "about your app", NOT a plan editor.
@@ -237,57 +236,11 @@ export function SettingsSheet({
           {/* Reset shown inline (no expand-in-place): the sheet is bottom-anchored,
               so a growing dropdown pushed the whole sheet up — jarring. */}
           <div className="section-label">Reset health data</div>
-          <div className="reset-list">
-            <p className="muted small reset-warning">
-              Clearing is permanent, here and on your other devices. Only Delete everything, at the
-              end, removes your profile, units, safety check answers and saved foods.
-            </p>
-            {visibleHistoryItems().map((item) => (
-              <ResetRow
-                key={item.kind}
-                label={item.label}
-                desc={item.desc}
-                onBusy={setClearing}
-                onClear={async () => {
-                  try {
-                    await clearHistory(item.kind);
-                    return [];
-                  } catch {
-                    return [item.label];
-                  } finally {
-                    onDataCleared?.();
-                  }
-                }}
-              />
-            ))}
-            <ResetRow
-              label="Clear all history"
-              desc="Everything above, in one go"
-              onBusy={setClearing}
-              danger
-              onClear={async () => {
-                const left = await clearAllHistories();
-                onDataCleared?.();
-                return left;
-              }}
-            />
-            <ResetRow
-              label="Delete everything"
-              desc="Everything above, your profile and units, and the foods you saved or corrected"
-              question={
-                "Delete your journal, plan, profile and saved foods? This can't be undone. " +
-                "The record of what you agreed to is kept, and so is any food you sent to the shared food database."
-              }
-              danger
-              onBusy={setClearing}
-              onClear={async () => {
-                const left = await deleteEverything();
-                setUnitsState("metric");
-                onDataCleared?.();
-                return left;
-              }}
-            />
-          </div>
+          <ResetHealthData
+            onBusy={setClearing}
+            onDataCleared={onDataCleared}
+            onEverythingDeleted={() => setUnitsState("metric")}
+          />
         </div>
 
         <footer className="sheet-foot">
@@ -307,112 +260,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
     <div className="field" role="group" aria-label={label}>
       <span>{label}</span>
       {children}
-    </div>
-  );
-}
-
-/** Whether what was just deleted here is gone from the account as well. */
-const reachedAccount = async (): Promise<boolean> =>
-  (await getRepository()).deletionsReachedAccount().catch(() => false);
-
-/**
- * One history row in "Reset health data". Destructive, so the button arms on
- * the first tap ("Tap to confirm") and disarms itself after a few seconds —
- * no accidental single-tap wipes, no browser confirm() dialogs (unreliable in
- * the app WebView). A row with a `question` asks it instead, and waits.
- */
-function ResetRow({
-  label,
-  desc,
-  question,
-  danger = false,
-  onBusy,
-  onClear,
-}: {
-  label: string;
-  desc: string;
-  question?: string;
-  danger?: boolean;
-  onBusy: (busy: boolean) => void;
-  /** Resolves with the names of what is still stored: none when it worked. */
-  onClear: () => Promise<string[]>;
-}) {
-  const [left, setLeft] = useState<string[]>([]);
-  // Deleted here, and not in the account yet.
-  const [pending, setPending] = useState(false);
-  const [state, setState] = useState<"idle" | "armed" | "busy" | "done">("idle");
-
-  // Both transient states fall back to idle on their own: "armed" disarms if the
-  // user walks away without confirming, "done" clears the confirmation tick.
-  // Driving them from one effect means the timer is always cleaned up on
-  // unmount, and re-clicking mid-countdown restarts it rather than stacking.
-  useEffect(() => {
-    if (state !== "done" && (state !== "armed" || question)) return;
-    const t = window.setTimeout(() => setState("idle"), state === "armed" ? 3500 : 2000);
-    return () => window.clearTimeout(t);
-  }, [state, question]);
-
-  const tap = useSureTap();
-  const click = async (e: MouseEvent) => {
-    if (state === "idle") {
-      tap.asked();
-      setState("armed");
-      return;
-    }
-    if (state !== "armed" || !tap.sure(e)) return;
-    setState("busy");
-    onBusy(true);
-    const failed = await onClear().catch(() => [label]);
-    const waits = !failed.length && !(await reachedAccount());
-    onBusy(false);
-    setLeft(failed);
-    setPending(waits);
-    setState(failed.length || waits ? "idle" : "done"); // the effect above returns "done" to idle
-  };
-
-  const verb = question ? "Delete" : "Clear";
-
-  return (
-    <div className="reset-row">
-      <div className="reset-row-text">
-        <div className={`reset-row-label${danger ? " danger-text" : ""}`}>{label}</div>
-        <div className="muted small">{state === "armed" && question ? question : desc}</div>
-        {left.length > 0 && state !== "busy" && (
-          <div className="notice notice-error" role="alert">
-            Could not delete: {left.join(", ")}. Try again.
-          </div>
-        )}
-        {pending && state !== "busy" && (
-          <div className="notice" role="status">
-            {question ? "Deleted" : "Cleared"} on this device. It leaves your account the next time Conjure Health is
-            open and online.
-          </div>
-        )}
-        {state === "armed" && question && (
-          <button className="link-btn" onClick={() => setState("idle")}>
-            Keep it
-          </button>
-        )}
-      </div>
-      <button
-        className={`btn reset-btn${state === "armed" || danger ? " danger" : ""}`}
-        disabled={state === "busy"}
-        onClick={(e) => void click(e)}
-      >
-        {state === "idle"
-          ? verb
-          : state === "armed"
-            ? question
-              ? "Delete it all"
-              : "Tap to confirm"
-            : state === "busy"
-              ? question
-                ? "Deleting…"
-                : "Clearing…"
-              : question
-                ? "Deleted ✓"
-                : "Cleared ✓"}
-      </button>
     </div>
   );
 }

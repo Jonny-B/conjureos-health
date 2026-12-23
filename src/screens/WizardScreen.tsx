@@ -29,7 +29,8 @@ type Step = "disclaimer" | "mode" | "safety" | "inputs" | "review";
 const APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
 
 interface Props {
-  onComplete: (plan: Plan, body: WizardBody) => void;
+  /** `seen`: the safety answers this opened with, null for none. */
+  onComplete: (plan: Plan, body: WizardBody, seen: SafetyIntake | null) => void;
   onClose?: () => void;
   units?: Profile["units"];
   /**
@@ -50,6 +51,7 @@ interface Props {
   onModify?: (
     body: WizardBody,
     patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number; safety?: SafetyIntake },
+    seen: SafetyIntake | null,
   ) => void;
 }
 
@@ -107,7 +109,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const [age, setAge] = useState<number | undefined>(given.age);
   // The boxes open as last ticked, plan or not, so that unticking one is a
   // choice.
-  const answered = safetyAnswers(editPlan, profile);
+  const [answered] = useState(() => safetyAnswers(editPlan, profile) ?? null);
   const [pregnant, setPregnant] = useState(answered?.pregnant === true);
   const [cardiacFlag, setCardiacFlag] = useState(answered?.cardiacFlag === true);
   // Step 3 (inputs)
@@ -290,7 +292,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
       // 0 means "not tracking" — store it as absent rather than a zero target.
       ...(weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
-    void saveOnce(() => onComplete(plan, buildBody()));
+    void saveOnce(() => onComplete(plan, buildBody(), answered));
   };
 
   /** Commit an in-place plan modification (edit mode, non-forking change). */
@@ -301,7 +303,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
         durationWeeks: weeksBetween(startDate, endDate),
         weeklyExerciseDays,
         safety: intake,
-      }),
+      }, answered),
     );
   };
 

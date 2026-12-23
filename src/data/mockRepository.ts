@@ -484,6 +484,19 @@ export class MockRepository implements Repository {
     await this.syncFile();
   }
 
+  async holdsAnything(): Promise<boolean> {
+    const holds = (s: StoreShape | null) =>
+      !!s &&
+      Object.values({ ...s, v: 0, updatedAt: 0, sync: 0 } as Record<string, unknown>).some((kept) =>
+        kept && typeof kept === "object" ? Object.keys(kept).length > 0 : !!kept,
+      );
+    if (holds(this.store)) return true;
+    const file = await readFile();
+    // Unreadable now, or not one this version can read: it may hold something.
+    if (file === "failed") return true;
+    return file !== "missing" && !!file.text && (!parseStore(file.text) || holds(parseStore(file.text)));
+  }
+
   async deletionsReachedAccount(): Promise<boolean> {
     if (this.removals) await this.syncFile();
     return !this.removals && isOnline();

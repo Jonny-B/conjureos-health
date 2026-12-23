@@ -133,6 +133,9 @@ export interface Repository {
   refresh(): Promise<void>;
 
   // ── History resets (settings → "Reset health data") ─────────────────
+  /** Whether anything at all is stored, on this device or in the account's file,
+   *  which is not taken in without the agreement. */
+  holdsAnything(): Promise<boolean>;
   /** Whether everything deleted so far is gone from the account too. While it is
    *  not, it is sent the next time the app is open and online. */
   deletionsReachedAccount(): Promise<boolean>;

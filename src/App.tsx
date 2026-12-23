@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Goals, MealType, Plan, Profile } from "./types";
+import type { Goals, MealType, Plan, Profile, SafetyIntake } from "./types";
 import { DEFAULT_GOALS } from "./types";
 import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
@@ -313,12 +313,13 @@ export function App() {
   }, []);
 
   const onWizardComplete = useCallback(
-    async (created: Plan, body: WizardBody) => {
+    async (created: Plan, body: WizardBody, seen: SafetyIntake | null) => {
       // Rebuilding over an existing plan: archive the outgoing one first so
       // history/insight survives (diary/weight/exercise history is separate and
       // untouched).
-      if (plan) await archivePlan(plan);
-      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals });
+      const stored = await latestPlan();
+      if (stored) await archivePlan(stored);
+      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals, seen });
       setPlan(res.plan);
       setProfile(res.profile);
       setGoals(res.goals);
@@ -328,20 +329,21 @@ export function App() {
       setNonce((n) => n + 1);
       setTab("diary");
     },
-    [plan, profile, goals],
+    [profile, goals],
   );
 
   // Edit-mode, non-forking change: modify the current plan in place (keep id,
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: Parameters<typeof modifyPlanInPlace>[2]) => {
+    async (body: WizardBody, patch: Parameters<typeof modifyPlanInPlace>[2], seen: SafetyIntake | null) => {
       if (!planEditor) return;
       const stored = await latestPlan();
       if (stored?.id === planEditor.id) {
         const res = await modifyPlanInPlace(stored, body, patch, {
           currentProfile: profile,
           currentGoals: goals,
+          seen,
         });
         if (res.profile) setProfile(res.profile);
         setGoals(res.goals);
@@ -404,6 +406,7 @@ export function App() {
       <HealthConsentGate
         withdrawalNotSaved={withdrawalNotSaved}
         onRetryWithdrawal={saveWithdrawal}
+        onDataCleared={onDataCleared}
         onAgree={() => {
           setWithdrawalNotSaved(false);
           void recordHealthConsent();

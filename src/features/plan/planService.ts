@@ -19,6 +19,7 @@ import { persist } from "../../data/saveFailure";
 import { loggingGoals } from "./display";
 import { modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
 import { recommendGoals } from "../goals";
+import { requiresLoggingOnly } from "../safety/intakeGate";
 
 /** Body stats the wizard collects, reconciled into the Profile on commit. */
 export interface WizardBody {
@@ -116,12 +117,41 @@ export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
   };
 }
 
-/** The answers as given now, dated after any this device has seen, so that a
- *  slow clock does not make them the older ones. */
-function answeredNow(safety: SafetyIntake, before: SafetyIntake | undefined): SafetyIntake {
+const SAFETY_ANSWERS = ["ageBand", "pregnant", "cardiacFlag", "ageGiven", "sexGiven"] as const;
+
+/** The answers in force (`before`) with what the person changed of them. `seen`
+ *  is what the wizard opened with, null when it opened with none: an answer given
+ *  on another device since then is not taken back by a screen that never showed
+ *  it. A change is dated after any this device has seen, so that a slow clock
+ *  does not make it the older one. */
+function editedAnswers(before: SafetyIntake | undefined, seen: SafetyIntake | null | undefined, edited: SafetyIntake): SafetyIntake {
+  const said = (s: SafetyIntake | null | undefined, field: (typeof SAFETY_ANSWERS)[number]) => s?.[field] || false;
+  const changed = SAFETY_ANSWERS.filter((field) => said(seen, field) !== said(edited, field));
+  if (before && !changed.length) return { ...before, activityLevel: edited.activityLevel };
   const last = Date.parse(before?.answeredAt ?? "");
-  return { ...safety, answeredAt: new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString() };
+  return {
+    ...(before ?? edited),
+    activityLevel: edited.activityLevel,
+    ...Object.fromEntries(changed.map((field) => [field, edited[field]])),
+    answeredAt: new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString(),
+  };
 }
+
+/** A plan the safety check gates: a log, with no calorie target. */
+const withoutTarget = (): Pick<Plan, "mode" | "goals" | "targets"> => ({ mode: "logging_only", goals: loggingGoals(), targets: { dailyCalories: null } });
+
+/** What a wizard's save starts from. */
+export interface CommitContext {
+  currentProfile: Profile | null;
+  currentGoals: Goals;
+  /** The safety answers the wizard opened with, null for none. Absent: those in force. */
+  seen?: SafetyIntake | null;
+}
+
+/** The profile as stored by now: another device may have changed it since the
+ *  screen that saves was opened. */
+const storedProfile = async (ctx: CommitContext): Promise<Profile | null> =>
+  (await (await getRepository()).getProfile().catch(() => null)) ?? ctx.currentProfile;
 
 /**
  * The profile with the safety answers in force on it. Every save of a profile
@@ -149,21 +179,24 @@ export async function keepSafetyAnswers(): Promise<void> {
  *    user never re-enters height/weight in settings), and
  *  - project the plan's targets into stored Goals (so the diary rings match even
  *    on code paths that read Goals directly).
- * The safety answers go on both.
+ * The safety answers go on both. When an answer from another device rules the
+ * calorie target out, the plan is saved without one.
  */
 export async function commitNewPlan(
   created: Plan,
-  ctx: { body?: WizardBody; currentProfile: Profile | null; currentGoals: Goals },
+  ctx: CommitContext & { body?: WizardBody },
 ): Promise<CommitResult> {
   const repo = await getRepository();
-  const safety = answeredNow(created.safety, safetyAnswers(await loadPlan(), ctx.currentProfile));
-  const plan: Plan = { ...created, safety };
+  const current = await storedProfile(ctx);
+  const before = safetyAnswers(await loadPlan(), current);
+  const safety = editedAnswers(before, ctx.seen === undefined ? before : ctx.seen, created.safety);
+  const plan: Plan = { ...created, safety, ...(created.mode !== "logging_only" && requiresLoggingOnly(safety) ? withoutTarget() : {}) };
   await persist("your plan", repo.savePlan(plan));
 
-  let profile = ctx.currentProfile;
+  let profile = current;
   const b = ctx.body;
   if (b && (b.heightCm != null || b.weightKg != null || b.sex != null || b.age != null)) {
-    profile = mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, b);
+    profile = mergeBodyIntoProfile(current ?? { ...DEFAULT_PROFILE, placeholderStats: true }, b);
   }
   // ALWAYS persist a profile once a plan exists — never leave store.json.profile
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
@@ -285,12 +318,13 @@ export async function modifyPlanInPlace(
   plan: Plan,
   body: WizardBody,
   patch: Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "safety">,
-  ctx: { currentProfile: Profile | null; currentGoals: Goals },
+  ctx: CommitContext,
 ): Promise<CommitResult> {
-  const before = safetyAnswers(plan, ctx.currentProfile);
-  const safety = patch.safety ? answeredNow(patch.safety, before) : before;
+  const current = await storedProfile(ctx);
+  const before = safetyAnswers(plan, current);
+  const safety = patch.safety ? editedAnswers(before, ctx.seen === undefined ? before : ctx.seen, patch.safety) : before;
   const profile: Profile = {
-    ...mergeBodyIntoProfile(ctx.currentProfile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body),
+    ...mergeBodyIntoProfile(current ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body),
     ...(safety ? { safety } : {}),
   };
   const repo = await getRepository();

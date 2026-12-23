@@ -243,6 +243,9 @@ export class SupabaseRepository implements Repository {
   async refresh(): Promise<void> {
     await (await this.localStore()).refresh();
   }
+  async holdsAnything(): Promise<boolean> {
+    return (await this.localStore()).holdsAnything();
+  }
   async deletionsReachedAccount(): Promise<boolean> {
     return (await this.localStore()).deletionsReachedAccount();
   }

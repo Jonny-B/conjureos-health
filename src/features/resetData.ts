@@ -23,7 +23,7 @@ import { removeFile, vfs } from "../bridge/vfs";
 import { CUSTOM_FOODS_PATH } from "./foods/customFoods";
 import { forgetFoods } from "./foods/foodSearch";
 import { keepSafetyAnswers } from "./plan/planService";
-import { removeNutritionSummary } from "./sharedSummary";
+import { removeNutritionSummary, SUMMARY_PATH } from "./sharedSummary";
 
 /** One independently clearable slice of the user's history. */
 export type HistoryKind =
@@ -167,6 +167,19 @@ export async function deleteEverything(): Promise<string[]> {
 async function removeConflictCopies(): Promise<void> {
   const copies = (await vfs.ls("")).filter((name) => /\.conflict[.-]\d+$/.test(name));
   await every(...copies.map((name) => () => removeFile(name)));
+}
+
+/** Whether the app keeps anything about the person, here or in the account's
+ *  file. When that cannot be told, it says yes. */
+export async function anythingStored(): Promise<boolean> {
+  try {
+    if (await (await getRepository()).holdsAnything()) return true;
+    for (const f of ["ask-health.json", "coach-chat.json", "coach.json", "plan-archive.json", CUSTOM_FOODS_PATH, "food-cache.json", SUMMARY_PATH])
+      if (await vfs.exists(f)) return true;
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 const historySteps = (): [string, () => Promise<void>][] =>
