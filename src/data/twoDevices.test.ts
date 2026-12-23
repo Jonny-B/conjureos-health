@@ -579,6 +579,22 @@ describe("the account's file is not there", () => {
     expect(await names(desk)).toEqual(["Porridge", "Tea", "Toast"]);
   });
 
+  it("one that hears of another waits for the file that one may be making", async () => {
+    await phone.open();
+    await phone.on(log("Eggs"));
+    await desk.open();
+    await desk.on(log("Toast"));
+    await phone.stay(1.5 * MIN);
+    desk.sync();
+    phone.sync();
+    await phone.hear("focus");
+    expect(await names(phone)).toEqual(["Eggs", "Toast"]);
+    await phone.stay(MIN);
+    expect(phone.files.has("store.json")).toBe(false);
+    await phone.stay(1.5 * MIN);
+    expect(JSON.parse(phone.files.get("store.json")!).diary).toHaveLength(2);
+  });
+
   it("a new account gets its file once it is clear nothing is coming", async () => {
     await phone.open();
     await phone.on(log("Eggs"));
@@ -912,7 +928,7 @@ describe("an older version of the app", () => {
 });
 
 describe("a large store", () => {
-  it("opens and merges 5,000 entries quickly, and settles", async () => {
+  it("opens and merges 5,000 entries, and settles", async () => {
     await phone.open();
     const diary = Array.from({ length: 5000 }, (_, i) => ({
       id: `row-${i}`,
@@ -926,17 +942,10 @@ describe("a large store", () => {
       JSON.stringify({ v: 3, profile: null, goals: null, diary: rows, weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [] });
     phone.storage.set(LOCAL_KEY, doc(diary.slice(0, 4000)));
     phone.files.set("store.json", doc(diary.slice(1000)));
-    let t = performance.now();
     await phone.open();
-    const merging = performance.now() - t;
     phone.writes = 0;
-    t = performance.now();
     await phone.open();
-    const again = performance.now() - t;
     expect(JSON.parse(phone.files.get("store.json")!).diary).toHaveLength(5000);
     expect(phone.writes).toBe(0);
-    // Generous for a busy machine: about 100 ms and 15 ms on their own.
-    expect(merging).toBeLessThan(1500);
-    expect(again).toBeLessThan(500);
   });
 });

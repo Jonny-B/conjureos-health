@@ -227,23 +227,6 @@ const hasHost = (): boolean => typeof window !== "undefined" && isVfsAvailable()
 
 const isOnline = (): boolean => globalThis.navigator?.onLine !== false;
 
-/** Where this device keeps its store while the account has no file: named like a
- *  copy that lost, so every device takes it in and removes it, and by a number no
- *  other device has, so it replaces nothing. */
-let aside = "";
-function asidePath(): string {
-  try {
-    aside ||= localStore()?.getItem(LOCAL_ASIDE_KEY) ?? "";
-  } catch {
-    /* a new one, for as long as this page is open */
-  }
-  if (!aside) {
-    aside = `${Date.now()}${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`;
-    writeLocal(aside, LOCAL_ASIDE_KEY);
-  }
-  return `${STORE_PATH}.conflict.${aside}`;
-}
-
 const EMPTY: StoreShape = {
   v: 3,
   profile: null,
@@ -385,8 +368,9 @@ export class MockRepository implements Repository {
   private removals = true;
   /** Nothing is exchanged: there was no agreement at the last look. */
   private held = false;
-  /** `store` as last written beside the file. */
+  /** `store` as last written beside the file, and under what number. */
   private aside = "";
+  private asideNumber = "";
   /** How long the file has been missing, watched without a gap. */
   private missing: { from: number; last: number } | null = null;
   /** When this page last wrote the file, or opened. */
@@ -601,12 +585,28 @@ export class MockRepository implements Repository {
     return this.missing !== null && now - this.missing.from >= FIRST_FILE_AFTER_MS;
   }
 
-  /** Write the store beside the file that is not there (see `asidePath`). */
+  /** Where this device keeps its store while the account has no file: named like
+   *  a copy that lost, so every device takes it in and removes it, and by a number
+   *  no other device has, so it replaces nothing. */
+  private asidePath(): string {
+    try {
+      this.asideNumber ||= localStore()?.getItem(LOCAL_ASIDE_KEY) ?? "";
+    } catch {
+      /* a new one, for as long as this page is open */
+    }
+    if (!this.asideNumber) {
+      this.asideNumber = `${Date.now()}${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`;
+      writeLocal(this.asideNumber, LOCAL_ASIDE_KEY);
+    }
+    return `${STORE_PATH}.conflict.${this.asideNumber}`;
+  }
+
+  /** Write the store beside the file that is not there. */
   private async putAside(): Promise<Kept> {
     const text = this.text;
     if (text === this.aside) return "aside";
     try {
-      await vfs.write(asidePath(), text);
+      await vfs.write(this.asidePath(), text);
       this.aside = text;
       return "aside";
     } catch {
@@ -655,6 +655,8 @@ export class MockRepository implements Repository {
       taken.push(name);
       if (this.takeIn(copy)) {
         this.unsent = this.removals = true;
+        // With no file yet, the device this is from may be making it.
+        this.missing = null;
         tellArrived();
       }
     }

@@ -130,7 +130,8 @@ swap without touching the UI:
   and in the VFS file `store.json`, the account's copy. It merges the two
   (`src/data/mergeStores.ts`) when the app opens, comes back to the front or
   sees the file change, and before every write, so each device ends up with
-  what the others logged. A **Supabase** implementation sits behind the same
+  what the others logged. Without the agreement to keep health data nothing goes
+  either way but deletions. A **Supabase** implementation sits behind the same
   interface (see Backend). Nothing above this line knows which is live.
 - **`src/features/`** + **`src/screens/`** — pure logic (diary math, goals,
   food search, plan generation, the AI gate) and the React UI.
