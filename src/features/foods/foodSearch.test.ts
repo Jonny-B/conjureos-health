@@ -157,7 +157,7 @@ describe("unansweredNote", () => {
 
   // Live finding L28: it used to say nothing, and the brands were just missing.
   it("says beside a list what Open Food Facts leaves out", () => {
-    expect(unansweredNote(["openfoodfacts"], true)).toBe("Open Food Facts did not answer, so brands may be missing.");
+    expect(unansweredNote(["openfoodfacts"], true)).toBe("Open Food Facts did not answer, so some brands may be missing.");
   });
 
   it("follows the copy rules", () => {

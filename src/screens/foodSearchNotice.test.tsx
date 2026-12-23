@@ -111,7 +111,7 @@ describe("Add food search", () => {
     searchFoods.mockResolvedValue({ foods: [{ ...oats, source: "usda" }], unanswered: ["openfoodfacts"] });
     await searchFor("oats");
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Open Food Facts did not answer, so brands may be missing. Try again",
+      "Open Food Facts did not answer, so some brands may be missing. Try again",
     );
     searchFoods.mockResolvedValue({ foods: [oats, { ...oats, id: "2", name: "Oat bar" }], unanswered: [] });
     await tryAgain();

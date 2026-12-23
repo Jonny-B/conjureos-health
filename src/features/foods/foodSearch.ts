@@ -453,5 +453,5 @@ export function unansweredNote(unanswered: SearchProvider[], foundAny: boolean):
   if (!foundAny) return `${names} did not answer. Try again in a minute, or add it yourself.`;
   return unanswered.includes("usda")
     ? `${names} did not answer, so some foods may be missing.`
-    : `${names} did not answer, so brands may be missing.`;
+    : `${names} did not answer, so some brands may be missing.`;
 }
