@@ -25,7 +25,7 @@
 
 import type { MealType, Profile } from "../types";
 import { getRepository } from "../data/repository";
-import { vfs, writeJson } from "../bridge/vfs";
+import { removeFile, vfs, writeJson } from "../bridge/vfs";
 import { recentSnapshots } from "./dataApi";
 import { takeAiTicket, ticketHolds } from "./aiGate";
 
@@ -145,20 +145,22 @@ export async function writeNutritionSummary(): Promise<void> {
 
 /**
  * Take the summary away. Removes the file; a host that cannot remove one gets
- * `null` written over it, which holds nothing. Never throws.
+ * `null` written over it, which holds nothing. Never throws; returns whether
+ * it is gone.
  */
-export async function removeNutritionSummary(): Promise<void> {
+export async function removeNutritionSummary(): Promise<boolean> {
   removals++;
   await writing.catch(() => {});
   try {
-    await vfs.rm(SUMMARY_PATH);
-    return;
+    await removeFile(SUMMARY_PATH);
+    return true;
   } catch {
     /* fall back to emptying it */
   }
   try {
     await vfs.write(SUMMARY_PATH, "null");
+    return true;
   } catch {
-    /* nothing more to do */
+    return false;
   }
 }

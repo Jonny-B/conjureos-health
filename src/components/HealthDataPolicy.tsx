@@ -215,8 +215,10 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
               again you agree again. Withdrawing cannot recall something already sent.
             </li>
             <li>
-              You can delete your journal, all of it or one kind at a time, in Settings →
-              Reset health data. Deleting is permanent.
+              In Settings → Reset health data you can delete your journal, one kind at a time or
+              all of it, or delete everything: your journal, plan, profile and saved foods.
+              Deleting is permanent. The record of what you agreed to is kept, and so is any food
+              you sent to the shared food database.
             </li>
             <li>
               To ask what we hold about you, get a copy of it, or delete it along with your

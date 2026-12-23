@@ -15,7 +15,7 @@
  */
 
 import type { FoodItem } from "../../types";
-import { readJson, writeJson, writeJsonOrThrow } from "../../bridge/vfs";
+import { readJson, removeFile, writeJson, writeJsonOrThrow } from "../../bridge/vfs";
 import { newId } from "../../data/id";
 import { persist } from "../../data/saveFailure";
 import * as off from "./openFoodFacts";
@@ -124,6 +124,19 @@ export function literalKey(f: FoodItem): string {
     Math.round(p.carbs),
     Math.round(p.fat),
   ].join("|");
+}
+
+/**
+ * Forget every food looked up, here and on disk. The user's own corrections
+ * stay unless they are to go too: they are not history.
+ */
+export async function forgetFoods(withCorrections = false): Promise<void> {
+  const { corrections } = await loadCache();
+  answers.clear();
+  cache = { v: CACHE_VERSION, entries: {}, checked: true };
+  if (withCorrections || !corrections) return removeFile(CACHE_PATH);
+  cache.corrections = corrections;
+  await writeJsonOrThrow(CACHE_PATH, cache);
 }
 
 const digits = (barcode: string | undefined) => (barcode ?? "").replace(/\D/g, "");

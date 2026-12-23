@@ -376,6 +376,12 @@ export class MockRepository implements Repository {
     });
   }
 
+  async clearProfile(): Promise<void> {
+    await this.mutate((s) => {
+      s.profile = null;
+    });
+  }
+
   async getGoals(): Promise<Goals> {
     return this.store.goals ?? { ...DEFAULT_GOALS };
   }

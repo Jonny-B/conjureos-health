@@ -140,6 +140,10 @@ export class SupabaseRepository implements Repository {
     );
   }
 
+  async clearProfile(): Promise<void> {
+    await this.client.remove("profiles", "user_id=not.is.null");
+  }
+
   async getGoals(): Promise<Goals> {
     const rows = await this.client.select<GoalsRow>("goals", "select=*&limit=1");
     const r = rows[0];

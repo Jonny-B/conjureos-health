@@ -84,6 +84,11 @@ export const vfs: VFSBridge = {
   },
 };
 
+/** Delete a file. One that was never there is not a failure. */
+export async function removeFile(path: string): Promise<void> {
+  if (await vfs.exists(path)) await vfs.rm(path);
+}
+
 /** Read + JSON.parse, returning `fallback` on any miss/parse error. */
 export async function readJson<T>(path: string, fallback: T): Promise<T> {
   try {

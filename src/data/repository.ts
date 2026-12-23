@@ -60,6 +60,9 @@ export interface Repository {
   /** Replace the stored profile wholesale. */
   saveProfile(profile: Profile): Promise<void>;
 
+  /** Delete the stored profile, units included. Destructive; no undo. */
+  clearProfile(): Promise<void>;
+
   /** The active daily targets. Falls back to DEFAULT_GOALS, never null. */
   getGoals(): Promise<Goals>;
   /** Replace the stored daily targets wholesale. */

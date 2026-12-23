@@ -4,7 +4,7 @@ import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
-import { clearAllHistories, clearHistory, visibleHistoryItems } from "../features/resetData";
+import { clearAllHistories, clearHistory, deleteEverything, visibleHistoryItems } from "../features/resetData";
 import { HealthDataPolicy } from "../components/HealthDataPolicy";
 import { useAiAgreement } from "../components/useAiAgreement";
 import {
@@ -226,7 +226,8 @@ export function SettingsSheet({
           <div className="section-label">Reset health data</div>
           <div className="reset-list">
             <p className="muted small reset-warning">
-              Clearing is permanent. Your profile and units are kept.
+              Clearing is permanent. Only Delete everything, at the end, removes your
+              profile, units and saved foods.
             </p>
             {visibleHistoryItems().map((item) => (
               <ResetRow
@@ -234,8 +235,14 @@ export function SettingsSheet({
                 label={item.label}
                 desc={item.desc}
                 onClear={async () => {
-                  await clearHistory(item.kind);
-                  onDataCleared?.();
+                  try {
+                    await clearHistory(item.kind);
+                    return [];
+                  } catch {
+                    return [item.label];
+                  } finally {
+                    onDataCleared?.();
+                  }
                 }}
               />
             ))}
@@ -244,8 +251,24 @@ export function SettingsSheet({
               desc="Everything above, in one go"
               danger
               onClear={async () => {
-                await clearAllHistories();
+                const left = await clearAllHistories();
                 onDataCleared?.();
+                return left;
+              }}
+            />
+            <ResetRow
+              label="Delete everything"
+              desc="Everything above, your profile and units, and the foods you saved or corrected"
+              question={
+                "Delete your journal, plan, profile and saved foods? This can't be undone. " +
+                "The record of what you agreed to is kept, and so is any food you sent to the shared food database."
+              }
+              danger
+              onClear={async () => {
+                const left = await deleteEverything();
+                setUnitsState("metric");
+                onDataCleared?.();
+                return left;
               }}
             />
           </div>
@@ -276,19 +299,23 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
  * One history row in "Reset health data". Destructive, so the button arms on
  * the first tap ("Tap to confirm") and disarms itself after a few seconds —
  * no accidental single-tap wipes, no browser confirm() dialogs (unreliable in
- * the app WebView).
+ * the app WebView). A row with a `question` asks it instead, and waits.
  */
 function ResetRow({
   label,
   desc,
+  question,
   danger = false,
   onClear,
 }: {
   label: string;
   desc: string;
+  question?: string;
   danger?: boolean;
-  onClear: () => Promise<void>;
+  /** Resolves with the names of what is still stored: none when it worked. */
+  onClear: () => Promise<string[]>;
 }) {
+  const [left, setLeft] = useState<string[]>([]);
   const [state, setState] = useState<"idle" | "armed" | "busy" | "done">("idle");
 
   // Both transient states fall back to idle on their own: "armed" disarms if the
@@ -296,10 +323,10 @@ function ResetRow({
   // Driving them from one effect means the timer is always cleaned up on
   // unmount, and re-clicking mid-countdown restarts it rather than stacking.
   useEffect(() => {
-    if (state !== "armed" && state !== "done") return;
+    if (state !== "done" && (state !== "armed" || question)) return;
     const t = window.setTimeout(() => setState("idle"), state === "armed" ? 3500 : 2000);
     return () => window.clearTimeout(t);
-  }, [state]);
+  }, [state, question]);
 
   const click = async () => {
     if (state === "idle") {
@@ -308,26 +335,47 @@ function ResetRow({
     }
     if (state !== "armed") return;
     setState("busy");
-    try {
-      await onClear();
-      setState("done"); // the effect above returns it to idle
-    } catch {
-      setState("idle");
-    }
+    const failed = await onClear().catch(() => [label]);
+    setLeft(failed);
+    setState(failed.length ? "idle" : "done"); // the effect above returns "done" to idle
   };
+
+  const verb = question ? "Delete" : "Clear";
 
   return (
     <div className="reset-row">
       <div className="reset-row-text">
         <div className={`reset-row-label${danger ? " danger-text" : ""}`}>{label}</div>
-        <div className="muted small">{desc}</div>
+        <div className="muted small">{state === "armed" && question ? question : desc}</div>
+        {left.length > 0 && state !== "busy" && (
+          <div className="notice notice-error" role="alert">
+            Could not delete: {left.join(", ")}. Try again.
+          </div>
+        )}
+        {state === "armed" && question && (
+          <button className="link-btn" onClick={() => setState("idle")}>
+            Keep it
+          </button>
+        )}
       </div>
       <button
         className={`btn reset-btn${state === "armed" || danger ? " danger" : ""}`}
         disabled={state === "busy"}
         onClick={() => void click()}
       >
-        {state === "idle" ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
+        {state === "idle"
+          ? verb
+          : state === "armed"
+            ? question
+              ? "Delete it all"
+              : "Tap to confirm"
+            : state === "busy"
+              ? question
+                ? "Deleting…"
+                : "Clearing…"
+              : question
+                ? "Deleted ✓"
+                : "Cleared ✓"}
       </button>
     </div>
   );

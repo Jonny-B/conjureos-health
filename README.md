@@ -97,7 +97,8 @@ between devices:
 Settings also holds units, the Consumer Health Data Privacy policy (the text
 lives in `src/components/HealthDataPolicy.tsx`; keep it true when a data flow
 changes) and Reset health data, which clears one history at a time or all of
-them.
+them, or deletes everything (`src/features/resetData.ts`): the profile and saved
+foods too, but not the record of what the person agreed to.
 
 ### Community food database
 

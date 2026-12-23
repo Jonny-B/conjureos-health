@@ -33,6 +33,7 @@ vi.mock("../bridge/vfs", () => ({
   readJson: async (p: string, d: unknown) => (files[p] !== undefined ? JSON.parse(files[p]!) : d),
   writeJson: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
   writeJsonOrThrow: async (p: string, v: unknown) => void (files[p] = JSON.stringify(v)),
+  removeFile: async (p: string) => void delete files[p],
   vfs: {
     exists: async (p: string) => files[p] !== undefined,
     read: async (p: string) => files[p]!,
