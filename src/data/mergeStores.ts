@@ -209,6 +209,22 @@ export function clearRows(store: StoreShape, now: number, ...kinds: ListKind[]):
   }
 }
 
+/** Take one of these out for good. Noted when there is none here too: the
+ *  account may hold one this device has not seen. */
+export function clearOne(store: StoreShape, now: number, kind: SingleKind): void {
+  const at = changeTime(store, now);
+  const sync = store.sync!;
+  store[kind] = null;
+  sync.changed[kind] = at;
+  if (kind === "plan") {
+    sync.planSet = at;
+    delete sync.ticks;
+  } else if (kind === "profile") {
+    sync.cleared.profile = at;
+    delete sync.changed.units;
+  }
+}
+
 /** A copy to change, leaving `store` as it was for `noteChanges` to compare. */
 export function draftOf(store: StoreShape): StoreShape {
   const draft = withNotes(store);

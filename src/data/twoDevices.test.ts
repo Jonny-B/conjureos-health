@@ -751,6 +751,30 @@ describe("the agreement to keep health data", () => {
     expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(true);
   });
 
+  it.each([["without the agreement", false], ["while the file cannot be read", true]])(
+    "a plan this device has not seen is deleted too, %s",
+    async (_when, agreed) => {
+      await desk.open();
+      await desk.on((r) => r.savePlan(plan("walks")));
+      await desk.on(log("Soup"));
+      await desk.stay(3 * MIN);
+      desk.sync();
+      phone.sync();
+      later(MIN * 10);
+      phone.agreed = agreed;
+      phone.readFails = agreed;
+      await phone.open();
+      expect(await phone.on((r) => r.getPlan())).toBeNull();
+      await phone.on((r) => r.clearDiary());
+      await phone.on((r) => r.clearPlan());
+      phone.readFails = false;
+      await phone.stay(MIN);
+      expect(JSON.parse(phone.files.get("store.json")!)).toMatchObject({ plan: null, diary: [] });
+      expect(await phone.on((r) => r.getPlan())).toBeNull();
+      expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(true);
+    },
+  );
+
   it("and leaves what this device had put there before there was a file", async () => {
     await phone.open();
     await phone.on(log("Eggs"));

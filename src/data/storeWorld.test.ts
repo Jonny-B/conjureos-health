@@ -456,7 +456,7 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
           id: `p${v}`, goals: [], endDate: `${v}`, createdAt: new Date(dev.time()).toISOString(),
           program: { workouts: [{ id: "a" }, { id: "b" }], benchmarks: [] },
         } as unknown as Plan);
-      } else if (act === "endPlan" && plan) {
+      } else if (act === "endPlan") {
         note("plan", null);
         save(repo.clearPlan());
       } else if (act === "planEdit" && plan) savePlan({ ...plan, endDate: `${v}` });
