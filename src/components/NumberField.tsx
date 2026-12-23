@@ -5,9 +5,12 @@ import { useEffect, useRef, useState } from "react";
 const NUMERIC_SHAPE = /^(\d*([.,]\d*)?|[1-9]\d{0,2}(,\d{3})+(\.\d*)?)$/;
 
 /** What typed text means as a number. A comma is a decimal point ("82,5"),
- *  except before a group of three ("1,200"). NaN when it is not a number. */
-export function parseTyped(text: string): number {
-  return Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(text) ? text.replace(/,/g, "") : text.replace(",", "."));
+ *  except before a group of three ("1,200"), unless the box cannot hold a
+ *  thousand: 1,250 servings is one and a quarter, never 99. NaN when it is not
+ *  a number. */
+export function parseTyped(text: string, max = Infinity): number {
+  const thousands = /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(text) && !(max < 1000 && /^\d+,\d+$/.test(text));
+  return Number(thousands ? text.replace(/,/g, "") : text.replace(",", "."));
 }
 
 /** Pasted text as the box takes it: no spaces around it or before a group of
@@ -61,7 +64,7 @@ export function NumberField({ value, onChange, min, max, decimals = 0, roundDown
   // caret. While focused, the raw typed string is authoritative; blur clamps/rounds.
   useEffect(() => {
     if (focused) return;
-    const typed = raw.trim() === "" ? undefined : parseTyped(raw);
+    const typed = raw.trim() === "" ? undefined : parseTyped(raw, max);
     if (value !== typed) setRaw(value != null ? String(value) : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, focused]);
@@ -71,7 +74,7 @@ export function NumberField({ value, onChange, min, max, decimals = 0, roundDown
       onChange(undefined);
       return;
     }
-    const n = parseTyped(s);
+    const n = parseTyped(s, max);
     if (Number.isFinite(n)) onChange(n);
   };
 
@@ -82,7 +85,7 @@ export function NumberField({ value, onChange, min, max, decimals = 0, roundDown
       onChange(undefined);
       return;
     }
-    let n = parseTyped(raw);
+    let n = parseTyped(raw, max);
     if (!Number.isFinite(n)) {
       setRaw("");
       onChange(undefined);

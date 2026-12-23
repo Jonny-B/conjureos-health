@@ -53,6 +53,10 @@ export const MIN_QTY = 0.1;
 const HISTORY_DAYS = 7;
 const HISTORY_LIMIT = 10;
 
+/** Brings a message into sight when it appears: on a small phone the end of the
+ *  form is below the fold, and Save looked dead. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
+
 export function MealDetailScreen({
   date,
   meal,
@@ -647,7 +651,7 @@ function EntryEditModal({
             {total(macros.carbs)} g carbs · {total(macros.fat)} g fat
           </div>
           {error && (
-            <div className="notice notice-error" role="alert">
+            <div className="notice notice-error" role="alert" ref={intoView}>
               {error}
             </div>
           )}

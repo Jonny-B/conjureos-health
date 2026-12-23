@@ -119,6 +119,7 @@ describe("askHealth", () => {
       "- You give general information, not medical or clinical advice.",
       "- Never suggest a calorie target below what the app already set, and never encourage restriction,",
       "  purging, fasting as weight control, or \"earning\" food with exercise.",
+      "- If they write about hurting themselves or not wanting to live, leave food aside:",
       "- You cannot change the user's plan, targets or diary. If asked, say that is done in the Plan tab.",
     ]) {
       expect(req.system).toContain(line);

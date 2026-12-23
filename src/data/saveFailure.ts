@@ -17,25 +17,35 @@ export function saveFailedMessage(what: string): string {
   return `We couldn't save ${what}. Please try again.`;
 }
 
+/** The last message nobody has dismissed. The plan wizard replaces the screen,
+ *  so a save that failed there was said to a page with nothing listening. */
+let standing: string | null = null;
+export const standingFailure = (): string | null => standing;
+export const dismissFailure = (): void => {
+  standing = null;
+};
+
+/** Say that something was not kept, in these words. */
+export function sayNotSaved(message: string): void {
+  standing = message;
+  const target = (globalThis as { window?: Window }).window;
+  if (!target || typeof target.dispatchEvent !== "function" || typeof CustomEvent === "undefined") return;
+  target.dispatchEvent(new CustomEvent<SaveFailedDetail>(SAVE_FAILED_EVENT, { detail: { message } }));
+}
+
 export function reportSaveFailure(what: string, err: unknown): void {
   if (import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.warn(`[conjure-health] save failed: ${what}`, err);
   }
-  tellNotSaved(saveFailedMessage(what));
+  sayNotSaved(saveFailedMessage(what));
 }
 
 /** An edit was made to a plan that is not the one any more: `now` is the plan
  *  in its place, if there is one. */
 export function tellPlanGone(now: Plan | null): void {
   const what = now ? "A new plan took the place of this one" : "This plan was ended";
-  tellNotSaved(`${what} on another device while you were editing it. Your changes to it were not saved.`);
-}
-
-function tellNotSaved(message: string): void {
-  const target = (globalThis as { window?: Window }).window;
-  if (!target || typeof target.dispatchEvent !== "function" || typeof CustomEvent === "undefined") return;
-  target.dispatchEvent(new CustomEvent<SaveFailedDetail>(SAVE_FAILED_EVENT, { detail: { message } }));
+  sayNotSaved(`${what} on another device while you were editing it. Your changes to it were not saved.`);
 }
 
 /** Await a write; on failure report it and resolve anyway, so the caller's flow goes on. */

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { DEFAULT_PROFILE, type Goals, type Profile } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
@@ -21,6 +21,7 @@ import {
 } from "../features/aiConsent";
 import type { AiJournalConsent } from "../types";
 import { useDialog } from "../hooks/useDialog";
+import { useSureTap } from "../hooks/useSureTap";
 
 /**
  * Settings (the cog) — strictly "about your app", NOT a plan editor.
@@ -351,12 +352,14 @@ function ResetRow({
     return () => window.clearTimeout(t);
   }, [state, question]);
 
-  const click = async () => {
+  const tap = useSureTap();
+  const click = async (e: MouseEvent) => {
     if (state === "idle") {
+      tap.asked();
       setState("armed");
       return;
     }
-    if (state !== "armed") return;
+    if (state !== "armed" || !tap.sure(e)) return;
     setState("busy");
     onBusy(true);
     const failed = await onClear().catch(() => [label]);
@@ -394,7 +397,7 @@ function ResetRow({
       <button
         className={`btn reset-btn${state === "armed" || danger ? " danger" : ""}`}
         disabled={state === "busy"}
-        onClick={() => void click()}
+        onClick={(e) => void click(e)}
       >
         {state === "idle"
           ? verb

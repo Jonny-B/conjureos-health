@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Every sheet is a dialog for the keyboard and a screen reader (live finding L38). */
-import { act, useState } from "react";
+import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDialog } from "./useDialog";
@@ -155,5 +155,78 @@ describe("one sheet over another", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("two");
     await key("Escape");
     expect(document.activeElement).toBe(button("Open"));
+  });
+});
+
+describe("a dialog drawn late, or with another inside it (Health second review 3 to 5)", () => {
+  const said: string[] = [];
+  function Late() {
+    const [ready, setReady] = useState(false);
+    const { layer, dialog } = useDialog("late", () => said.push("late"));
+    if (!ready) return <button onClick={() => setReady(true)}>Ready</button>;
+    return (
+      <div {...layer}>
+        <div {...dialog}>
+          <button>In late</button>
+        </div>
+      </div>
+    );
+  }
+  function Inner() {
+    const { layer, dialog } = useDialog("inner", () => said.push("inner"));
+    return (
+      <div {...layer}>
+        <div {...dialog}>
+          <button>In inner</button>
+        </div>
+      </div>
+    );
+  }
+  function Outer() {
+    const { layer, dialog } = useDialog("outer", () => said.push("outer"));
+    return (
+      <div {...layer}>
+        <div {...dialog}>
+          <button>In outer</button>
+          <Inner />
+        </div>
+      </div>
+    );
+  }
+  const render = async (ui: React.ReactElement) => {
+    said.length = 0;
+    await act(async () => root.render(ui));
+  };
+
+  for (const strict of [false, true]) {
+    const wrap = (ui: React.ReactElement) => (strict ? <StrictMode>{ui}</StrictMode> : ui);
+    it(`works from when it is drawn, strict ${strict}`, async () => {
+      await render(wrap(<Late />));
+      await press("Ready");
+      expect(dialogs()).toEqual(["late"]);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("late");
+      await key("Escape");
+      expect(said).toEqual(["late"]);
+    });
+
+    it(`the inner one answers when both open at once, strict ${strict}`, async () => {
+      await render(wrap(<Outer />));
+      await key("Escape");
+      expect(said).toEqual(["inner"]);
+    });
+  }
+
+  it("text selected inside and let go of outside does not close it", async () => {
+    await render(<Inner />);
+    const inside = container.querySelector('[role="dialog"]')!;
+    const layer = inside.parentElement!;
+    const fire = (el: Element, type: string) =>
+      act(async () => void el.dispatchEvent(new MouseEvent(type, { bubbles: true })));
+    await fire(inside, "mousedown");
+    await fire(layer, "click");
+    expect(said).toEqual([]);
+    await fire(layer, "mousedown");
+    await fire(layer, "click");
+    expect(said).toEqual(["inner"]);
   });
 });

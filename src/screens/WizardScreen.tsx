@@ -20,6 +20,7 @@ import { givenStats, modeTracksFood, safetyAnswers } from "../features/plan/mode
 import type { WizardBody } from "../features/plan/planService";
 import { decidePlanEdit } from "../features/plan/planService";
 import { useAiAgreement } from "../components/useAiAgreement";
+import { reportSaveFailure } from "../data/saveFailure";
 import { AI_AGREEMENT_NOT_SAVED } from "../features/aiConsent";
 import { isAiNotAgreed } from "../features/aiGate";
 
@@ -274,6 +275,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     saving.current = true;
     try {
       await save();
+    } catch (err) {
+      reportSaveFailure("your plan", err);
     } finally {
       saving.current = false;
     }

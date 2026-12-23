@@ -418,8 +418,7 @@ export function App() {
   if (ready && planWizardOpen) {
     return (
       <div className="app">
-        {/* The same one as below, so a message stays when this closes. */}
-        <SaveFailedNotice key="notice" />
+        <SaveFailedNotice />
         <main className="screen">
           <WizardScreen
             onComplete={onWizardComplete}
@@ -483,7 +482,7 @@ export function App() {
   return (
     <div className="app">
       <AppHeader title={header.title} onBack={header.onBack} onSettings={() => setSettingsOpen(true)} />
-      <SaveFailedNotice key="notice" />
+      <SaveFailedNotice />
 
       <main className="screen">
         {!ready ? (

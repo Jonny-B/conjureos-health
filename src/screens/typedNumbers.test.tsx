@@ -128,6 +128,16 @@ describe("a small amount with a comma, and pasted numbers (Health review 6, nits
     expect(diary[0]!.quantity).toBeCloseTo(0.333, 2);
   });
 
+  it("reads 1,250 servings as one and a quarter, and calories as before", async () => {
+    await openGranola();
+    for (const [typed, kept] of [["1,250", 1.25], ["1,333", 1.33], ["2,125", 2.13]] as const) {
+      await type("Servings", typed);
+      expect(Number(box("Servings").value)).toBeCloseTo(kept, 1);
+    }
+    expect(parseTyped("1,250", 99)).toBe(1.25);
+    expect(parseTyped("1,250", 20000)).toBe(1250);
+  });
+
   it.each([[" 1.5", 1.5], ["1.5 ", 1.5], ["1 200", 1200], ["1\u00a0200", 1200], ["1.234,5", 1234.5], ["1,200.5", 1200.5]])(
     "takes %j pasted in",
     async (pasted, value) => {
