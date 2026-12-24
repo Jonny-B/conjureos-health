@@ -157,26 +157,25 @@ export async function deleteEverything(): Promise<string[]> {
     ...historySteps(),
     ["Profile and units", () => repo.clearProfile()],
     ["Saved foods", () => every(() => removeFile(CUSTOM_FOODS_PATH), () => forgetFoods(true))],
-    ["Older copies of your files", removeConflictCopies],
+    ["Older copies of your files", async () => every(...(await conflictCopies()).map((name) => () => removeFile(name)))],
     SUMMARY_STEP,
   ]);
 }
 
 /** ConjureOS keeps the losing copy of a file two devices changed beside it, as
  *  `store.json.conflict.<ms>` (`.conflict-<ms>` from older phones). */
-async function removeConflictCopies(): Promise<void> {
-  const copies = (await vfs.ls("")).filter((name) => /\.conflict[.-]\d+$/.test(name));
-  await every(...copies.map((name) => () => removeFile(name)));
-}
+const conflictCopies = async (): Promise<string[]> =>
+  (await vfs.ls("")).filter((name) => /\.conflict[.-]\d+$/.test(name));
 
 /** Whether the app keeps anything about the person, here or in the account's
- *  file. When that cannot be told, it says yes. */
+ *  files. When that cannot be told, it says yes. */
 export async function anythingStored(): Promise<boolean> {
   try {
     if (await (await getRepository()).holdsAnything()) return true;
     for (const f of ["ask-health.json", "coach-chat.json", "coach.json", "plan-archive.json", CUSTOM_FOODS_PATH, "food-cache.json", SUMMARY_PATH])
       if (await vfs.exists(f)) return true;
-    return false;
+    // The store's copies it has looked into, and an agreement is not about them.
+    return (await conflictCopies()).some((name) => !/^store\.json|-consent\.json/.test(name));
   } catch {
     return true;
   }

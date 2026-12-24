@@ -33,8 +33,13 @@ export function HealthConsentGate({
   onDataCleared?: () => void;
 }) {
   const [checked, setChecked] = useState(false);
-  // Said no: whether anything they saved before is here to delete.
-  const [declined, setDeclined] = useState<"nothing" | "stored" | "deleted" | null>(null);
+  // Said no: whether anything they saved before is here to delete. "leaving" is
+  // deleted here, and not in the account yet.
+  const [declined, setDeclined] = useState<"nothing" | "stored" | "deleted" | "leaving" | null>(null);
+  const decline = async () => {
+    const any = await anythingStored();
+    setDeclined((was) => (!any ? "nothing" : was === "leaving" ? was : "stored"));
+  };
   const [policyOpen, setPolicyOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -102,24 +107,27 @@ export function HealthConsentGate({
               agreement, so it stays on this screen until you agree. You can close the app.
             </p>
           )}
-          {(declined === "stored" || declined === "deleted") && (
+          {declined && declined !== "nothing" && (
             <>
               <p className="muted small" role="status">
                 {CONSENT_APP_NAME} keeps and sends nothing new without your agreement, so it stays on this
-                screen until you agree.
-                {declined === "stored" &&
-                  " What you saved before is still here. You can delete it below, or close the app and leave it."}
+                screen until you agree.{" "}
+                {declined === "stored"
+                  ? "What you saved before is still here. You can delete it below, or close the app and leave it."
+                  : declined === "leaving"
+                    ? "What you saved before is deleted on this device."
+                    : "What you saved before is deleted. You can close the app."}
               </p>
               <ResetHealthData
                 everythingOnly
                 onDataCleared={onDataCleared}
-                onEverythingDeleted={() => setDeclined("deleted")}
+                onEverythingDeleted={(reached) => setDeclined(reached ? "deleted" : "leaving")}
               />
             </>
           )}
 
           <div className="disclaimer-actions">
-            <button type="button" className="btn" onClick={() => void anythingStored().then((left) => setDeclined(left ? "stored" : "nothing"))}>
+            <button type="button" className="btn" onClick={() => void decline()}>
               Not now
             </button>
             {/* Not while a retry is clearing the file: agreeing then could

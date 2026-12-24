@@ -82,6 +82,7 @@ it("someone with a record in their account hears it is still here, and can delet
   expect(files.get("store.json") ?? "").not.toContain("2026-12-20");
   expect(files.has("ask-health.json")).toBe(false);
   expect(host.textContent).not.toContain("What you saved before is still here.");
+  expect(host.textContent).toContain("What you saved before is deleted. You can close the app.");
   await tap("Not now");
   expect(host.textContent).toContain("Nothing you do here is saved.");
 });
@@ -96,4 +97,28 @@ it("a delete that fails says so, and it is still here", async () => {
   await tap("Delete it all");
   expect(host.textContent).toContain("Could not delete: Ask Health");
   expect(host.textContent).toContain("What you saved before is still here.");
+});
+
+it("a copy of a file two devices changed counts, and goes too", async () => {
+  files.set("ask-health.json.conflict.1766000000000", "[]");
+  files.set("health-consent.json.conflict.1766000000000", "null");
+  await open();
+  await tap("Not now");
+  expect(host.textContent).toContain("What you saved before is still here.");
+  await tap("Delete");
+  await tap("Delete it all");
+  expect(files.has("ask-health.json.conflict.1766000000000")).toBe(false);
+  await tap("Not now");
+  expect(host.textContent).toContain("Nothing you do here is saved.");
+});
+
+it("does not say the account is empty while it is not known to be", async () => {
+  localStorage.setItem("conjure-fitness:store:v2", JSON.stringify({ ...EMPTY, weights: [WEIGHT] })); // and the account's file has not come
+  await open();
+  await tap("Not now");
+  await tap("Delete");
+  await tap("Delete it all");
+  expect(host.textContent).toContain("What you saved before is deleted on this device.");
+  expect(host.textContent).toContain("It leaves your account the next time Conjure Health is open and online.");
+  expect(host.textContent).not.toContain("You can close the app.");
 });

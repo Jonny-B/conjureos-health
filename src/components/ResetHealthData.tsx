@@ -15,8 +15,8 @@ export function ResetHealthData({
   onBusy?: (busy: boolean) => void;
   /** Fired after any clear, so that screens re-read their data. */
   onDataCleared?: () => void;
-  /** Nothing is left, here at least. */
-  onEverythingDeleted?: () => void;
+  /** Nothing is left here, nor in the account when `reached`. */
+  onEverythingDeleted?: (reached: boolean) => void;
 }) {
   return (
     <div className="reset-list">
@@ -73,9 +73,9 @@ export function ResetHealthData({
         onClear={async () => {
           const left = await deleteEverything();
           onDataCleared?.();
-          if (!left.length) onEverythingDeleted?.();
           return left;
         }}
+        onCleared={onEverythingDeleted}
       />
     </div>
   );
@@ -98,6 +98,7 @@ function ResetRow({
   danger = false,
   onBusy,
   onClear,
+  onCleared,
 }: {
   label: string;
   desc: string;
@@ -106,6 +107,8 @@ function ResetRow({
   onBusy?: (busy: boolean) => void;
   /** Resolves with the names of what is still stored: none when it worked. */
   onClear: () => Promise<string[]>;
+  /** It is gone here, and from the account too when `reached`. */
+  onCleared?: (reached: boolean) => void;
 }) {
   const [left, setLeft] = useState<string[]>([]);
   // Deleted here, and not in the account yet.
@@ -134,6 +137,7 @@ function ResetRow({
     onBusy?.(true);
     const failed = await onClear().catch(() => [label]);
     const waits = !failed.length && !(await reachedAccount());
+    if (!failed.length) onCleared?.(!waits);
     onBusy?.(false);
     setLeft(failed);
     setPending(waits);
