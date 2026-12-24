@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Goals, Plan, Profile, WeightEntry } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import { getRepository } from "../data/repository";
@@ -32,6 +32,8 @@ export function PlanScreen({
   onEditPlan,
   onChangeAnswers,
   onStartPlan,
+  weighedIn = false,
+  onWeighed,
   nonce = 0,
 }: {
   /** At their weight by now (features/plan/model.ts, `atWeightNow`). */
@@ -48,22 +50,33 @@ export function PlanScreen({
   onChangeAnswers: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
   onStartPlan: () => void;
+  /** `profile`'s weight is from a weigh-in, not one typed for the plan. */
+  weighedIn?: boolean;
+  /** After a weigh-in here: it can take the target away, or give it back. */
+  onWeighed?: () => void;
   /** Bumped by the app after any write, so derived views re-read. */
   nonce?: number;
 }) {
   // The target was worked out from an age an older version filled in.
   const ageUnasked =
     plan && modeTracksFood(plan.mode) && profile && !profile.placeholderStats && givenStats(plan, profile).age == null;
+  const screen = useRef<HTMLDivElement>(null);
+  const because = noTargetBecause(plan, profile);
   return (
-    <div className="plan-screen">
-      {!plan && <PlanCtaCard tracksCalories={tracksCalories} onStartPlan={onStartPlan} />}
+    <div className="plan-screen" ref={screen}>
+      {!plan && (
+        <PlanCtaCard tracksCalories={tracksCalories} lowWeight={because === "weight" ? profile : null} onStartPlan={onStartPlan} />
+      )}
       {plan && (
         <PlanHeaderSection
           plan={plan}
-          because={noTargetBecause(plan, profile)}
+          because={because}
           profile={profile}
           onEditPlan={onEditPlan}
           onChangeAnswers={onChangeAnswers}
+          onWeighInAgain={
+            weighedIn ? () => screen.current?.querySelector<HTMLInputElement>(".weigh-in input")?.focus() : undefined
+          }
         />
       )}
       {ageUnasked && (
@@ -77,10 +90,16 @@ export function PlanScreen({
       {plan && (plan.weeklyExerciseDays ?? 0) > 0 && (
         <ExerciseGoalSection target={plan.weeklyExerciseDays!} nonce={nonce} />
       )}
-      <TrendsPanel profile={profile} nonce={nonce} />
+      <TrendsPanel profile={profile} nonce={nonce} onWeighed={onWeighed} />
     </div>
   );
 }
+
+const goalTooLow = (p: Profile): boolean => belowHealthyWeight(p.goalWeightKg, p.heightCm);
+
+/** Which weight is below the healthy range, and that it is. */
+const lowWeightReason = (p: Profile): string =>
+  `${goalTooLow(p) ? `Goal weight ${fmtWeight(p.goalWeightKg!, p.units)}.` : `Weight now ${fmtWeight(p.weightKg, p.units)}.`} ${LOW_WEIGHT_LINE}`;
 
 /** The plan's headline + the "Edit plan" entry point. */
 function PlanHeaderSection({
@@ -89,6 +108,7 @@ function PlanHeaderSection({
   profile,
   onEditPlan,
   onChangeAnswers,
+  onWeighInAgain,
 }: {
   plan: Plan;
   /** Why there is no calorie target, when something rules it out. */
@@ -96,6 +116,9 @@ function PlanHeaderSection({
   profile: Profile | null;
   onEditPlan: () => void;
   onChangeAnswers: () => void;
+  /** To the weigh-in box, when the weight now is a weigh-in: a slip is mended
+   *  there, with the plan left as it is. */
+  onWeighInAgain?: () => void;
 }) {
   const target =
     plan.targets?.dailyCalories != null
@@ -129,10 +152,15 @@ function PlanHeaderSection({
       )}
       {because === "weight" && profile && (
         <p className="muted small">
-          {belowHealthyWeight(profile.goalWeightKg, profile.heightCm)
-            ? `Goal weight ${fmtWeight(profile.goalWeightKg!, profile.units)}.`
-            : `Weight now ${fmtWeight(profile.weightKg, profile.units)}.`}{" "}
-          {LOW_WEIGHT_LINE}{" "}
+          {lowWeightReason(profile)}{" "}
+          {onWeighInAgain && !goalTooLow(profile) && (
+            <>
+              <button type="button" className="link-btn" onClick={onWeighInAgain}>
+                Weigh in again
+              </button>
+              {" · "}
+            </>
+          )}
           <button type="button" className="link-btn" onClick={onChangeAnswers}>
             Check my weights
           </button>
@@ -179,14 +207,15 @@ function PlanTargetsSection({
   const [open, setOpen] = useState(false);
   const [g, setG] = useState<GoalsDraft>(current);
   const [busy, setBusy] = useState(false);
-  const [tooLow, setTooLow] = useState(false);
+  // How many times in a row it was too low: each is said again.
+  const [tooLow, setTooLow] = useState(0);
   const sex = profile?.placeholderStats ? undefined : profile?.sex;
 
   const save = async () => {
     setBusy(true);
     try {
       const next = await saveTypedTargets(plan, draftToGoals(g), sex);
-      setTooLow(!next);
+      setTooLow((n) => (next ? 0 : n + 1));
       if (!next) return;
       onPlanChange(next);
       setOpen(false);
@@ -203,7 +232,7 @@ function PlanTargetsSection({
           className="link-btn section-action"
           onClick={() => {
             setG(current);
-            setTooLow(false);
+            setTooLow(0);
             setOpen((o) => !o);
           }}
         >
@@ -235,7 +264,7 @@ function PlanTargetsSection({
                 max={10000}
                 onChange={(n) => {
                   setG({ ...g, calories: n });
-                  setTooLow(false);
+                  setTooLow(0);
                 }}
                 aria-label="Calories"
               />
@@ -253,8 +282,8 @@ function PlanTargetsSection({
               <NumberField value={g.fat} min={0} max={400} onChange={(n) => setG({ ...g, fat: n })} aria-label="Fat grams" />
             </label>
           </div>
-          {tooLow && (
-            <p className="notice notice-error" role="alert">
+          {tooLow > 0 && (
+            <p key={tooLow} className="notice notice-error" role="alert">
               The lowest this app sets is {kcalFloor(sex).toLocaleString()} calories a day. For less, talk to a doctor or dietitian first.
             </p>
           )}
@@ -273,7 +302,16 @@ function PlanTargetsSection({
  * body stats / weigh-ins already entered are carried into the wizard, so
  * starting here never loses that data.
  */
-function PlanCtaCard({ tracksCalories, onStartPlan }: { tracksCalories: boolean; onStartPlan: () => void }) {
+function PlanCtaCard({
+  tracksCalories,
+  lowWeight,
+  onStartPlan,
+}: {
+  tracksCalories: boolean;
+  /** The person, when a weight below the healthy range is why there is no target. */
+  lowWeight: Profile | null;
+  onStartPlan: () => void;
+}) {
   return (
     <section className="plan-section">
       <div className="section-label">Your plan</div>
@@ -284,6 +322,7 @@ function PlanCtaCard({ tracksCalories, onStartPlan }: { tracksCalories: boolean;
             ? "A plan sets your daily calorie and macro targets from your goal, and tracks your weight against it. It takes a minute, and your stats and weigh-ins carry straight in."
             : "A plan for food and habit tracking, with no calorie target. It takes a minute."}
         </p>
+        {lowWeight && <p className="muted small">{lowWeightReason(lowWeight)}</p>}
         <button className="btn primary block" onClick={onStartPlan}>
           Build your plan
         </button>
@@ -342,7 +381,7 @@ function ExerciseGoalSection({ target, nonce = 0 }: { target: number; nonce?: nu
 
 // ── Trends ─────────────────────────────────────────────────────────────
 
-function TrendsPanel({ profile, nonce }: { profile: Profile | null; nonce: number }) {
+function TrendsPanel({ profile, nonce, onWeighed }: { profile: Profile | null; nonce: number; onWeighed?: () => void }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
 
   const reload = async () => {
@@ -398,7 +437,13 @@ function TrendsPanel({ profile, nonce }: { profile: Profile | null; nonce: numbe
         )}
       </section>
 
-      <WeighIn units={units} onLogged={() => void reload()} />
+      <WeighIn
+        units={units}
+        onLogged={() => {
+          void reload();
+          onWeighed?.();
+        }}
+      />
 
       {weights.length > 0 && (
         <ul className="weight-list">

@@ -92,7 +92,7 @@ export function recommendGoals(p: Profile): Goals {
 }
 
 /** BMI from the profile's current weight + height. */
-export function bmi(p: Profile): number {
+export function bmi(p: Pick<Profile, "heightCm" | "weightKg">): number {
   const m = p.heightCm / 100;
   if (m <= 0) return 0;
   return Math.round((p.weightKg / (m * m)) * 10) / 10;

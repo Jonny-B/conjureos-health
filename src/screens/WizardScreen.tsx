@@ -17,7 +17,7 @@ import { AlertTriangle, CheckIcon, CloseIcon } from "../components/icons";
 import { createPlan, type CreatePlanResult, type PlanStage } from "../features/plan/generate";
 import { getRepository } from "../data/repository";
 import type { PlanInput } from "../features/plan/model";
-import { givenStats, modeTracksFood, safetyAnswers } from "../features/plan/model";
+import { givenStats, modeTracksFood, newerThanTyped, safetyAnswers } from "../features/plan/model";
 import type { WizardBody } from "../features/plan/planService";
 import { decidePlanEdit } from "../features/plan/planService";
 import { useAiAgreement } from "../components/useAiAgreement";
@@ -135,7 +135,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const direction: GoalDirection = deriveDirection(weightKg, goalWeightKg);
   // The user's current weight is best represented by their latest weigh-in (a
   // real measurement) over the profile's stored number, so seed from it when
-  // present — but never stomp a value the user has already typed in the wizard.
+  // present and newer than one they typed in an earlier edit — but never stomp a
+  // value the user has already typed in the wizard.
   const weightTouched = useRef(false);
   const [weighedKg, setWeighedKg] = useState<number>();
   useEffect(() => {
@@ -143,7 +144,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     (async () => {
       const repo = await getRepository();
       const ws = await repo.listWeights();
-      if (!alive || !ws.length) return;
+      if (!alive || !ws.length || !newerThanTyped(ws[0]!, stats)) return;
       setWeighedKg(ws[0]!.weightKg);
       if (!weightTouched.current) setWeightKg(ws[0]!.weightKg);
     })();
@@ -292,7 +293,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
    *  by the new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
     ...bodyOf(changed),
-    ...(!gatedByAnswers && !weightTouched.current ? { weightKg: undefined, weighedKg } : {}),
+    ...(!gatedByAnswers && (weightTouched.current ? { weightKg } : { weightKg: undefined, weighedKg })),
   });
 
   /** Save once, however often the button is pressed. */

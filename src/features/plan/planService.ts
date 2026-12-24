@@ -19,6 +19,7 @@ import { getRepository } from "../../data/repository";
 import { persist, sayNotSaved } from "../../data/saveFailure";
 import { loggingGoals } from "./display";
 import { kcalFloor, modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
+import { todayISO } from "../diary";
 import { deriveDirection, recommendGoals } from "../goals";
 import { requiresLoggingOnly } from "../safety/intakeGate";
 
@@ -109,6 +110,7 @@ function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: placeholderStats ? weightNow(base, b) : (b.weightKg ?? base.weightKg),
+    ...(b.weightKg != null ? { weightTypedOn: todayISO() } : {}),
     goalWeightKg,
     age: b.age ?? base.age,
     activityLevel: b.activityLevel ?? base.activityLevel,

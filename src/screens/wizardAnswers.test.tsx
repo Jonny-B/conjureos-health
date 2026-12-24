@@ -24,6 +24,7 @@ vi.mock("../bridge/ai", async (orig) => ({
 const { __resetRepository, getRepository } = await import("../data/repository");
 const { commitNewPlan, latestPlan, modifyPlanInPlace } = await import("../features/plan/planService");
 const { vfs } = await import("../bridge/vfs");
+const { todayISO } = await import("../features/diary");
 const { recordAiJournalConsent } = await import("../features/aiConsent");
 const { WizardScreen } = await import("./WizardScreen");
 const { SettingsSheet } = await import("./SettingsSheet");
@@ -153,8 +154,8 @@ describe("losing weight below the healthy range (ConjureOS bug hunt D11, SW1)", 
   });
 
   it.each([
-    ["a goal below it from a weight in it", "60", "52,5", true],
-    ["a goal in it, with a decimal comma", "60", "53,5", false],
+    ["a goal below it from a weight in it", "60", "53,3", true],
+    ["a goal in it, with a decimal comma", "60", "53,4", false],
     ["gaining from below it", "45", "50", false],
     ["staying below it", "45", "", false],
     ["a goal still being typed", "60", "5", false],
@@ -166,7 +167,7 @@ describe("losing weight below the healthy range (ConjureOS bug hunt D11, SW1)", 
   });
 
   it("is the same in pounds", async () => {
-    // 5 ft 7 in: the range starts at 118.1 lb.
+    // 5 ft 7 in: 118 lb is the lowest that reads "BMI 18.5".
     await wizard({ ...person, units: "imperial", heightCm: 170.18, weightKg: 60, goalWeightKg: undefined });
     await type("Goal weight", "117,5");
     expect(container.textContent).toContain(LINE);
@@ -362,6 +363,22 @@ describe("editing a plan", () => {
     expect(out.plan!.targets!.dailyCalories).toBe(shown);
     // 69 is past the goal of 70 already.
     expect(out.profile).toMatchObject({ weightKg: 75, direction: "gain" });
+  });
+
+  it("opens at a weight typed since the last weigh-in, and dates one typed again (review H1)", async () => {
+    const repo = await getRepository();
+    await repo.upsertWeight({ date: "2026-12-10", weightKg: 69 });
+    await wizard({ ...person, weightTypedOn: "2026-12-12" }, planOf({}));
+    expect(field("Weight").value).toBe("75");
+    await wizard({ ...person, weightTypedOn: "2026-12-09" }, planOf({}));
+    expect(field("Weight").value).toBe("69");
+    // Back to the number the profile already had: it was typed today all the same.
+    const out = await wizard({ ...person, weightTypedOn: "2026-12-09" }, planOf({}));
+    await type("Weight", "75");
+    await tap("Continue");
+    await tap("Review changes");
+    await tap("Save changes");
+    expect(out.profile).toMatchObject({ weightKg: 75, weightTypedOn: todayISO(), direction: "lose" });
   });
 
   it("forgets a goal weight that was emptied (H15)", async () => {

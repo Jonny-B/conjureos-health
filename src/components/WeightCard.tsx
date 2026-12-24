@@ -27,8 +27,9 @@ export function pickWeightKg(weights: WeightEntry[]): number | null {
 }
 
 /** Home-screen weigh-in card: latest weight, trend, and a quick-add field.
- *  Bump `nonce` to force a re-read after an external write (e.g. a reset). */
-export function WeightCard({ profile, nonce = 0 }: { profile: Profile | null; nonce?: number }) {
+ *  Bump `nonce` to force a re-read after an external write (e.g. a reset).
+ *  `onLogged` tells the app: a weigh-in can take the calorie target away. */
+export function WeightCard({ profile, nonce = 0, onLogged }: { profile: Profile | null; nonce?: number; onLogged?: () => void }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const units = profile?.units ?? "metric";
 
@@ -76,7 +77,13 @@ export function WeightCard({ profile, nonce = 0 }: { profile: Profile | null; no
           <Sparkline points={[...weights].reverse().map((w) => w.weightKg)} />
         </div>
       )}
-      <WeighIn units={units} onLogged={() => void reload()} />
+      <WeighIn
+        units={units}
+        onLogged={() => {
+          void reload();
+          onLogged?.();
+        }}
+      />
     </section>
   );
 }

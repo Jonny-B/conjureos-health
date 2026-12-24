@@ -161,7 +161,7 @@ export function DiaryScreen({
       </div>
 
       <div className="diary-side">
-        <WeightCard profile={profile} nonce={nonce} />
+        <WeightCard profile={profile} nonce={nonce} onLogged={onMutated} />
         <WellbeingCard
           date={date}
           units={profile?.units ?? "metric"}

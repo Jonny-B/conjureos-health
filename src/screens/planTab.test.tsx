@@ -46,11 +46,11 @@ afterEach(() => {
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 20)));
 
 /** Both screens, given the plan and profile as App gives them. */
-async function show(stored: Plan | null, profile: Profile | null, nonce = 0) {
+async function show(stored: Plan | null, profile: Profile | null, nonce = 0, weighedIn = false) {
   const given = {
     plan: planToShow(stored, profile),
     tracksCalories: planTracksCalories(stored, profile),
-    profile, goals: DEFAULT_GOALS, nonce,
+    profile, goals: DEFAULT_GOALS, nonce, weighedIn,
   };
   const none = () => {};
   await act(async () =>
@@ -111,6 +111,22 @@ describe("someone losing weight below the healthy range (ConjureOS bug hunt D11,
   it("is told of the weight now when it is that one", async () => {
     expect(await show(plan, { ...thin, weightKg: 53, goalWeightKg: 54 })).toContain(`Weight now 53 kg. ${why}`);
   });
+  it("can weigh in again when a weigh-in is that one, on the same screen (review H8)", async () => {
+    const at53 = { ...thin, weightKg: 53, goalWeightKg: 54 };
+    expect(await show(plan, at53)).not.toContain("Weigh in again");
+    expect(await show(plan, at53, 0, true)).toContain(`${why} Weigh in again · Check my weights`);
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Weigh in again")!.click());
+    expect(document.activeElement).toBe(container.querySelector(".plan-screen .weigh-in input"));
+    // Another weigh-in does not mend a goal.
+    expect(await show(plan, thin, 0, true)).not.toContain("Weigh in again");
+  });
+  it("is told why without a plan too (review H6)", async () => {
+    const text = await show(null, thin);
+    expect(text).toContain(`Goal weight 38 kg. ${why}`);
+    expect(text).toContain("with no calorie target");
+    expect(await show(null, person)).not.toContain("healthy range");
+    expect(await show(null, { ...thin, age: 15 })).not.toContain("healthy range");
+  });
   it("is told nothing in the healthy range, or when gaining", async () => {
     for (const p of [person, { ...person, goalWeightKg: 75, direction: "lose" as const }, { ...thin, goalWeightKg: 55, direction: "gain" as const }]) {
       const text = await show(plan, p);
@@ -140,7 +156,12 @@ describe("a daily target typed by hand (ConjureOS bug hunt D11, SW1)", () => {
     await type("Calories", "300");
     await tap("Save targets");
     expect(await calories()).toBeUndefined();
-    expect(container.querySelector('[role="alert"]')!.textContent).toBe("The lowest this app sets is 1,200 calories a day. For less, talk to a doctor or dietitian first.");
+    const said = container.querySelector('[role="alert"]')!;
+    expect(said.textContent).toBe("The lowest this app sets is 1,200 calories a day. For less, talk to a doctor or dietitian first.");
+    // Pressed again, it is a new alert, or a screen reader says nothing (review H7).
+    await tap("Save targets");
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(said.textContent);
+    expect(container.querySelector('[role="alert"]')).not.toBe(said);
     await type("Calories", "1,200");
     expect(container.querySelector('[role="alert"]')).toBeNull();
     await tap("Save targets");

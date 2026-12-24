@@ -249,8 +249,7 @@ export function App() {
     };
   }, []);
 
-  // Again after any write, and on a change of tab: the weigh-in boxes only tell
-  // their own card.
+  // Again after any write, and on a change of tab.
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -567,6 +566,8 @@ export function App() {
             onEditPlan={editPlan}
             onChangeAnswers={openPlanAnswers}
             onStartPlan={startNewPlan}
+            weighedIn={person !== profile}
+            onWeighed={() => setNonce((n) => n + 1)}
           />
         ) : tab === "exercise" ? (
           <ExerciseScreen date={date} nonce={nonce} onMutated={() => setNonce((n) => n + 1)} />

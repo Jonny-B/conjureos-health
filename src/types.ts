@@ -242,6 +242,9 @@ export interface Profile {
   /** Current weight in kilograms (the goal calc input; weight history is
    *  tracked separately in WeightEntry). */
   weightKg: number;
+  /** The day that weight was typed (YYYY-MM-DD), so that an older weigh-in does
+   *  not stand over it. Absent on one from before this was kept. */
+  weightTypedOn?: string;
   activityLevel: ActivityLevel;
   direction: GoalDirection;
   /** Target weight in kilograms (for lose/gain). */

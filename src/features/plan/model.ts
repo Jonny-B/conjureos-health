@@ -121,10 +121,17 @@ export function targetRuledOut(plan: Checked, profile: Profile | null | undefine
   return noTargetBecause(plan, profile) !== null;
 }
 
-/** The profile at the person's weight by now: the newest weigh-in, unless the
- *  plan is as new, whose weight was typed or weighed when it was made. */
+/** Whether a weigh-in is newer than the weight the person typed last. */
+export function newerThanTyped(weighIn: WeightEntry, profile: Profile | null | undefined): boolean {
+  return !profile?.weightTypedOn || weighIn.date > profile.weightTypedOn;
+}
+
+/** The profile at the person's weight by now: the newest weigh-in, unless a weight
+ *  typed since stands, or the plan is as new, whose weight was typed or weighed
+ *  when it was made. */
 export function atWeightNow(profile: Profile | null, plan: Checked, weighIn: WeightEntry | undefined): Profile | null {
-  if (!profile || !weighIn || (plan && weighIn.date <= todayISO(new Date(plan.createdAt)))) return profile;
+  if (!profile || !weighIn || !newerThanTyped(weighIn, profile)) return profile;
+  if (plan && weighIn.date <= todayISO(new Date(plan.createdAt))) return profile;
   return { ...profile, weightKg: weighIn.weightKg };
 }
 

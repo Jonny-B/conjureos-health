@@ -11,6 +11,7 @@ import { App } from "./App";
 import { __resetRepository } from "./data/repository";
 import { changeTime, draftOf, mergeStores, noteChanges } from "./data/mergeStores";
 import type { StoreShape } from "./data/mockRepository";
+import { DISCLOSURE_VERSION } from "./features/aiConsent";
 import { todayISO } from "./features/diary";
 import type { Plan } from "./types";
 
@@ -139,6 +140,42 @@ it("takes a target to lose weight away when a weigh-in is below the healthy rang
   expect(host.textContent).not.toMatch(/1,?350/);
   expect(host.textContent).toContain("Log everything you eat");
   expect(stored().plan!.targets!.dailyCalories).toBe(1350);
+});
+
+it("takes it away at once for a weigh-in here, on both tabs and in what Chat reads (review H2)", async () => {
+  const losing = { ...profile, sex: "female", heightCm: 170, weightKg: 58, goalWeightKg: 54, direction: "lose" };
+  files.set("ai-consent.json", JSON.stringify({ version: DISCLOSURE_VERSION, acceptedAt: "2026-12-01T00:00:00.000Z" }));
+  const target = { targets: { dailyCalories: 1350, protein: 90, carbs: 140, fat: 40 } };
+  // Opened on it, not come back to: the tests above still listen for that here.
+  act(() => root.unmount());
+  __resetRepository();
+  changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), ...target }, profile: losing }));
+  root = createRoot(host);
+  await start();
+  const forChat = async () => {
+    await act(async () => void (await new Promise((r) => setTimeout(r, 1700))));
+    return JSON.parse(files.get("nutrition-summary.json")!) as { tracksCalories: boolean };
+  };
+  expect(await forChat()).toMatchObject({ tracksCalories: true });
+  const weighIn = async (typed: string) => {
+    const box = [...host.querySelectorAll<HTMLInputElement>("input")].find((i) => i.getAttribute("aria-label")?.startsWith("Today's weight"))!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, typed);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => box.closest<HTMLElement>(".weigh-in")!.querySelector("button")!.click());
+    await settle();
+  };
+  expect(host.textContent).toMatch(/1,?350/);
+  await weighIn("53");
+  expect(host.textContent).not.toMatch(/1,?350/);
+  expect(await forChat()).toMatchObject({ tracksCalories: false });
+  await tap("Plan");
+  expect(host.textContent).toContain("Weight now 53 kg.");
+  await weighIn("58");
+  expect(host.textContent).toMatch(/1,?350/);
+  await weighIn("53");
+  expect(host.textContent).not.toMatch(/1,?350/);
 });
 
 it("says on the Plan tab why the target is gone, and opens the answer that did it", async () => {

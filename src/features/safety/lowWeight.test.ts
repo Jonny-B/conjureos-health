@@ -5,11 +5,12 @@
  * D11, SW1). The finding: a woman of 25, 170 cm and 45 kg, with 38 kg as her
  * goal, was set 1,200 calories a day.
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_GOALS, DEFAULT_PROFILE, type Plan, type Profile, type SafetyIntake } from "../../types";
 import { __resetRepository, getRepository } from "../../data/repository";
 import { vfs } from "../../bridge/vfs";
 import { effectiveTargets, whyNoTarget } from "../dataApi";
+import { bmi } from "../goals";
 import { planToShow } from "../plan/display";
 import { atWeightNow, noTargetBecause, planTracksCalories } from "../plan/model";
 import { commitNewPlan, modifyPlanInPlace, saveTypedTargets } from "../plan/planService";
@@ -36,21 +37,22 @@ beforeEach(async () => {
 });
 
 describe("the healthy range", () => {
-  it("starts at BMI 18.5, which is in it", () => {
-    // 18.5 at 2 m is 74 kg; at 170 cm it is 53.465, which is kept as 53.47.
-    expect(belowHealthyWeight(74, 200)).toBe(false);
-    expect(belowHealthyWeight(73.99, 200)).toBe(true);
+  it("starts at BMI 18.5, as the app shows it", () => {
+    // At 170 cm, 53.4 kg reads "BMI 18.5" and 53.3 kg "BMI 18.4".
+    expect(belowHealthyWeight(53.4, 170)).toBe(false);
+    expect(belowHealthyWeight(53.3, 170)).toBe(true);
     for (let cm = 120; cm <= 210; cm++) {
-      const exactly = Math.round(18.5 * (cm / 100) ** 2 * 100) / 100;
-      expect([cm, belowHealthyWeight(exactly, cm)]).toEqual([cm, false]);
-      expect([cm, belowHealthyWeight(exactly - 0.02, cm)]).toEqual([cm, true]);
+      for (let kg = 25; kg <= 90; kg += 0.13) {
+        const at = { heightCm: cm, weightKg: Math.round(kg * 100) / 100 };
+        if (belowHealthyWeight(at.weightKg, cm) !== bmi(at) < 18.5) expect.fail(`${at.weightKg} kg at ${cm} cm is shown as BMI ${bmi(at)}`);
+      }
     }
   });
   it("is the same in pounds and inches", () => {
-    // 5 ft 7 in: 118.1 lb is 18.5.
+    // 5 ft 7 in: 118 lb reads "BMI 18.5" and 117.7 lb "BMI 18.4".
     const kg = (lb: number) => Math.round(lbToKg(lb) * 100) / 100;
-    expect(belowHealthyWeight(kg(118.2), inToCm(67))).toBe(false);
-    expect(belowHealthyWeight(kg(118), inToCm(67))).toBe(true);
+    expect(belowHealthyWeight(kg(118), inToCm(67))).toBe(false);
+    expect(belowHealthyWeight(kg(117.7), inToCm(67))).toBe(true);
   });
   it("says nothing without a weight or a height", () => {
     expect(belowHealthyWeight(undefined, 170)).toBe(false);
@@ -143,6 +145,27 @@ describe("the weight now", () => {
     expect(again.profile!.direction).not.toBe("lose");
     expect((await effectiveTargets()).tracksCalories).toBe(true);
   });
+
+  it("is one typed in Edit plan since the last weigh-in, until the next (review H1)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 24, 12));
+    const repo = await getRepository();
+    await repo.savePlan(plan);
+    await repo.saveProfile({ ...losing, weightKg: 54, goalWeightKg: undefined, direction: "maintain" });
+    await repo.upsertWeight({ date: "2026-12-10", weightKg: 53.2 });
+    const edited = await modifyPlanInPlace(plan, { weightKg: 58, goalWeightKg: 54 }, { safety }, { ...ctx, currentProfile: null });
+    const target = edited.plan.targets!.dailyCalories;
+    expect(target).toBeGreaterThan(1200);
+    expect(await effectiveTargets()).toMatchObject({ tracksCalories: true, targets: { calories: target } });
+    expect(await whyNoTarget()).toBeNull();
+    // Nor does it come back when the plan goes.
+    await repo.clearPlan();
+    expect((await effectiveTargets()).tracksCalories).toBe(true);
+    await repo.savePlan(edited.plan);
+    await repo.upsertWeight({ date: "2026-12-25", weightKg: 53.2 });
+    expect(await whyNoTarget()).toBe("weight");
+  });
+  afterEach(() => void vi.useRealTimers());
 
   it("is not one from before it, which the plan's own weight replaced", () => {
     expect(atWeightNow(losing, plan, { date: "2026-03-01", weightKg: 45 })).toBe(losing);
