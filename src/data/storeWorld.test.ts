@@ -9,7 +9,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Plan, Profile } from "../types";
-import { DEFAULT_PROFILE } from "../types";
+import { DEFAULT_PROFILE, SAFETY_OUTLIVES_PLAN } from "../types";
+import { type Answers, answersOn, changeAnswers, joinAnswers } from "./mergeStores";
 import { MockRepository, type StoreShape } from "./mockRepository";
 
 // No Node types in this project: loaded without naming them to the compiler.
@@ -41,6 +42,8 @@ interface Tab {
   window: object;
   document: object;
   given: () => void;
+  /** The safety check as it stands open here, since before other answers came. */
+  open?: { plan?: string; answers: Answers | undefined };
 }
 
 /** Virtual time, chance, and the account's files. */
@@ -111,10 +114,17 @@ const idsIn = (text: string): string[] => {
   const s = JSON.parse(text) as StoreShape;
   return [...s.water, ...s.sleep].map((r) => r.id);
 };
+/** The same for the same content, whatever its order. */
+const sorted = (x: unknown): unknown =>
+  Array.isArray(x)
+    ? x.map(sorted).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
+    : x && typeof x === "object"
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, sorted(v)]))
+      : x;
 const contentOf = (text: string | null | undefined): string[] => {
   if (!text) return [];
   const s = JSON.parse(text) as StoreShape;
-  return [...s.water, ...s.sleep, ...s.weights, s.plan, s.profile, s.goals].filter(Boolean).map((x) => JSON.stringify(x));
+  return [...s.water, ...s.sleep, ...s.weights, s.plan, s.profile, s.goals, s.sync?.answers].filter(Boolean).map((x) => JSON.stringify(sorted(x)));
 };
 
 class Device {
@@ -306,6 +316,16 @@ class Device {
   }
 }
 
+/** The safety check's questions, and what is answered to one. */
+const QUESTIONS = ["pregnant", "cardiacFlag", "knee", "back"] as const;
+const says = (s: Answers | undefined, q: (typeof QUESTIONS)[number]): boolean => (q === "knee" || q === "back" ? !!s?.injuries?.includes(q) : !!s?.[q]);
+const bandOf = (age: number): string => (age < 18 ? "under_18" : age < 40 ? "18_39" : age < 60 ? "40_59" : "60_plus");
+/** The answers in force: on the plan, and in Conjure Health with the profile. */
+function inForce(s: StoreShape): Answers | undefined {
+  const onPlan = answersOn(s.plan as { safety?: Answers; createdAt?: string } | null);
+  return SAFETY_OUTLIVES_PLAN ? joinAnswers(onPlan, (s.profile as { safety?: Answers } | null)?.safety) : onPlan;
+}
+
 /** One thing someone did to `what`; `v` is what it is from then on, null for gone. */
 interface Did {
   what: string;
@@ -329,7 +349,7 @@ interface Row {
 }
 const USUAL = {
   log: 20, edit: 6, remove: 6, clear: 2, weight: 4, goals: 2, tick: 5, override: 4, plan: 1, endPlan: 0.5, workout: 2, planEdit: 1,
-  units: 1, body: 1, answers: 1, told: 0, reload: 5, tab: 2, close: 3, offline: 4, online: 7, back: 5, front: 8, flaky: 2, lose: 0, withdraw: 0, agree: 0,
+  units: 1, body: 1, age: 1, answer: 1, look: 1, reload: 5, tab: 2, close: 3, offline: 4, online: 7, back: 5, front: 8, flaky: 2, lose: 0, withdraw: 0, agree: 0,
 };
 
 let problems: string[] = [];
@@ -338,8 +358,8 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
   problems = [];
   world = new World(seed, (...what) => say(new Date(world.now).toISOString().slice(11, 23), ...what));
   const { between, pick } = world;
-  // As far as two clocks can be apart.
-  const tolerance = 2 * (row.clocks ?? 0);
+  // As far as two clocks can be apart, and changes are dated by the millisecond.
+  const tolerance = 2 * (row.clocks ?? 0) + 1;
   const did: Did[] = [];
   let nth = 0;
   for (let i = 0; i < (row.devices ?? 2 + Math.round(world.chance())); i++) {
@@ -409,6 +429,8 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
       save(repo.saveProfile(next));
     };
     const { plan } = s;
+    // Before other answers came, sometimes, if it is for the same plan.
+    const open = world.chance() < 0.5 && tab.open && tab.open.plan === plan?.id ? tab.open.answers : inForce(s);
     const savePlan = (to: Plan) => {
       note(`plan ${to.id}`, to.endDate);
       save(repo.savePlan(to));
@@ -458,8 +480,11 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
         } as unknown as Plan);
       } else if (act === "endPlan") {
         note("plan", null);
+        // The answers outlive it in Conjure Health, and go with it in Fitness.
+        if (!SAFETY_OUTLIVES_PLAN) for (const q of QUESTIONS) note(`says ${q}`, false);
+        else if (plan && inForce(s)) save(repo.saveProfile({ ...profile, safety: inForce(s) } as Profile));
         save(repo.clearPlan());
-      } else if (act === "planEdit" && plan) savePlan({ ...plan, endDate: `${v}` });
+      } else if (act === "planEdit" && plan) savePlan({ ...plan, endDate: `${v}`, safety: open } as unknown as Plan);
       else if (act === "workout" && plan) {
         type Program = { workouts: { id: string; completedAt?: string }[] };
         const w = v % 2;
@@ -468,19 +493,25 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
         note(`workout ${plan.id} ${w}`, !!done);
         const program = { ...rest, workouts: workouts.map((x, k) => (k === w ? { id: x.id, ...(done ? { completedAt: done } : {}) } : x)) };
         savePlan({ ...plan, program } as unknown as Plan);
-      } else if (act === "told" && plan) {
-        const last = Date.parse((plan as { safety?: { answeredAt: string } }).safety?.answeredAt ?? "") || 0;
-        note(`told ${plan.id}`);
-        savePlan({ ...plan, safety: { answeredAt: new Date(Math.max(dev.time(), last + 1)).toISOString(), v } } as unknown as Plan);
+      } else if (act === "look") tab.open = { plan: plan?.id, answers: inForce(s) };
+      else if (act === "answer" && (plan || SAFETY_OUTLIVES_PLAN)) {
+        const q = pick([...QUESTIONS])!;
+        const now = !says(open, q);
+        const edited: Answers = q === "knee" || q === "back" ? { ...open, injuries: [...(open?.injuries ?? []).filter((r) => r !== q), ...(now ? [q] : [])] } : { ...open, [q]: now };
+        const safety = changeAnswers(inForce(s), open ?? null, edited, dev.time());
+        note(`says ${q}`, now);
+        if (plan) savePlan({ ...plan, safety } as unknown as Plan);
+        else save(repo.saveProfile({ ...profile, safety } as Profile));
       } else if (act === "units") {
         const units = profile.units === "metric" ? "imperial" : "metric";
         note("units", units);
         saveProfile({ units });
       } else if (act === "body") saveProfile({ weightKg: 40 + v, heightCm: 180, placeholderStats: undefined });
-      else if (act === "answers") {
-        const safety = { answeredAt: new Date(dev.time()).toISOString(), ageGiven: true, v };
-        note("answers");
-        saveProfile({ age: 20 + v, safety });
+      else if (act === "age") {
+        const was = (profile as { safety?: Answers }).safety;
+        const age = 10 + v;
+        note("age", age);
+        save(repo.saveProfile({ ...profile, age, safety: changeAnswers(was, was ?? null, { ...was, ageBand: bandOf(age), ageGiven: true }, dev.time(), ["ageBand"]) } as unknown as Profile));
       }
     });
   }
@@ -496,12 +527,6 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
     await world.run(5 * SEC);
     if (!d.agreed()) d.agree(true);
   }
-  const sorted = (x: unknown): unknown =>
-    Array.isArray(x)
-      ? x.map(sorted).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
-      : x && typeof x === "object"
-        ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, sorted(v)]))
-        : x;
   const plain = (d: Device) => {
     const { updatedAt: _u, sync: _s, ...rest } = storeOf(d.tabs[0]!);
     return JSON.stringify(sorted(rest));
@@ -566,19 +591,20 @@ function judge(s: StoreShape, did: Did[], tolerance: number): void {
   if (s.plan) {
     const { id, program } = s.plan as unknown as { id: string; program: { workouts: { completedAt?: string }[] } };
     check(`plan ${id}`, s.plan.endDate, of(`plan ${id}`));
-    const told = of(`told ${id}`);
-    if (told.length) check(`told ${id}`, (s.plan as unknown as { safety?: { v: number } }).safety?.v, told);
     program.workouts.forEach((w, i) => {
       const what = `workout ${id} ${i}`;
       if (of(what).length) check(what, !!w.completedAt, of(what), false);
     });
   }
   if (of("units").length) check("units", s.profile?.units ?? DEFAULT_PROFILE.units, of("units"), DEFAULT_PROFILE.units);
-  const answers = of("answers");
-  if (answers.length) {
-    const kept = s.profile as (Profile & { safety?: { v: number } }) | null;
-    check("answers", kept?.safety?.v, answers);
-    if (kept?.safety && kept.age !== 20 + kept.safety.v) problems.push(`the age ${kept.age} is not the one given with answers ${kept.safety.v}`);
+  // In Conjure Fitness they are asked for a plan, and are nowhere without one.
+  if (s.plan || SAFETY_OUTLIVES_PLAN) {
+    for (const q of QUESTIONS) if (of(`says ${q}`).length) check(`says ${q}`, says(inForce(s), q), of(`says ${q}`), false);
+  }
+  if (of("age").length) {
+    check("age", s.profile?.age, of("age"), DEFAULT_PROFILE.age);
+    const { ageBand } = (s.profile as { safety?: Answers } | null)?.safety ?? {};
+    if (ageBand !== bandOf(s.profile!.age)) problems.push(`the age ${s.profile!.age} is not the one answered, ${ageBand}`);
   }
   // Body numbers somebody gave stand over none, whenever that was.
   const given = of("profile").filter((e) => (e.v as { real: boolean }).real).map((e) => ({ ...e, v: (e.v as { weightKg: number }).weightKg }));
@@ -591,10 +617,10 @@ const ROWS: Record<string, Row> = {
   "a device that never returns": { devices: 3, joins: true, more: { lose: 5, offline: 0, back: 0 } },
   "two tabs": { devices: 2, flaky: true, hurry: 0.1, more: { tab: 14, close: 8, reload: 8, flaky: 8 } },
   plans: { more: { plan: 6, endPlan: 3, workout: 16, planEdit: 5, log: 5 } },
-  "the safety answers on a plan": { more: { plan: 4, told: 16, planEdit: 16, offline: 8, answers: 0, log: 0, edit: 0, remove: 0 } },
+  "the safety answers, each on its own": { more: { plan: 4, answer: 24, look: 12, planEdit: 16, offline: 8, log: 0, edit: 0, remove: 0 } },
   "the facts of a day": { more: { tick: 20, override: 20, log: 5 } },
   "the agreement withdrawn and given again": { flaky: true, more: { withdraw: 8, agree: 10, clear: 16, flaky: 8 } },
-  "units, body numbers and safety answers, on a new device before its files": { joins: true, more: { units: 10, body: 8, answers: 8, log: 5 } },
+  "units, body numbers and safety answers, on a new device before its files": { joins: true, more: { units: 10, body: 8, age: 8, answer: 8, log: 5 } },
 };
 
 describe("random histories of one account", () => {

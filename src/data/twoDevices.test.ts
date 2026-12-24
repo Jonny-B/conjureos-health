@@ -1,157 +1,17 @@
 /**
- * Two devices on one account (bug hunt D8, Health H2 and Fitness F10). Each has
- * its own localStorage and its own copy of the account's files, synced the way
- * ConjureOS does it: whole file, last writer wins, the loser kept beside it as
- * store.json.conflict.<ms>. storeWorld.test.ts plays random histories of the same.
+ * Two devices on one account (bug hunt D8, Health H2 and Fitness F10), as
+ * devices.testkit.ts models them. storeWorld.test.ts plays random histories of
+ * the same.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiaryEntry, Plan, Profile } from "../types";
 import { DEFAULT_PROFILE } from "../types";
+import { Device, later, settle as settleAll, type Cloud } from "./devices.testkit";
 import { MockRepository, onStoreArrived } from "./mockRepository";
 
 const START = Date.parse("2026-12-01T12:00:00.000Z");
 const MIN = 60_000;
 const LOCAL_KEY = "conjure-fitness:store:v2";
-
-type Cloud = Map<string, { text: string; version: number }>;
-
-class Device {
-  readonly storage = new Map<string, string>();
-  readonly files = new Map<string, string>();
-  private synced = new Map<string, number>();
-  private dirty = new Set<string>();
-  repo!: MockRepository;
-  /** How far this device's clock is ahead. */
-  clock = 0;
-  /** What a read answers instead of the file. */
-  readFails = false;
-  /** Nothing can be written to its files, or to its localStorage. */
-  writeFails = false;
-  storageFails = false;
-  /** Holds up every read of store.json. */
-  slow: Promise<void> | null = null;
-  online = true;
-  /** The agreement to keep health data, and what waits for it. */
-  agreed = true;
-  given = () => {};
-  writes = 0;
-  reads = 0;
-  lists = 0;
-  private handlers = new Map<string, ((e?: unknown) => void)[]>();
-
-  constructor(private cloud: Cloud) {}
-
-  /** Everything the app does happens on the device it runs on. */
-  async on<T>(fn: (repo: MockRepository) => Promise<T>): Promise<T> {
-    const real = Date.now();
-    vi.setSystemTime(real + this.clock);
-    const map = this.storage;
-    (globalThis as unknown as { window: unknown }).window = {
-      localStorage: {
-        getItem: (k: string) => map.get(k) ?? null,
-        setItem: (k: string, v: string) => {
-          if (this.storageFails) throw new Error("QuotaExceededError");
-          map.set(k, v);
-        },
-        removeItem: (k: string) => void map.delete(k),
-      },
-      addEventListener: (type: string, fn: () => void) =>
-        void this.handlers.set(type, [...(this.handlers.get(type) ?? []), fn]),
-      __vfs: {
-        read: async (p: string) => {
-          if (p === "store.json") {
-            this.reads++;
-            await this.slow;
-          }
-          if (this.readFails) throw new Error("vfs.read timed out");
-          const text = this.files.get(p);
-          if (text === undefined) throw new Error(`Not a file: "${p}"`);
-          return text;
-        },
-        write: async (p: string, text: string) => {
-          if (this.writeFails) throw new Error("vfs.write timed out");
-          this.writes++;
-          this.files.set(p, text);
-          this.dirty.add(p);
-        },
-        exists: async (p: string) => this.files.has(p),
-        ls: async () => {
-          this.lists++;
-          return [...this.files.keys()];
-        },
-        mkdir: async () => {},
-        rm: async (p: string) => {
-          this.files.delete(p);
-          this.dirty.add(p);
-        },
-      },
-    };
-    vi.stubGlobal("document", {
-      visibilityState: "visible",
-      addEventListener: (globalThis as unknown as { window: Window }).window.addEventListener,
-    });
-    vi.stubGlobal("navigator", { onLine: this.online });
-    try {
-      return await fn(this.repo);
-    } finally {
-      vi.setSystemTime(real);
-    }
-  }
-
-  async open(): Promise<void> {
-    this.handlers.clear();
-    this.repo = this.another();
-    await this.on((r) => r.init());
-  }
-
-  /** The app in one more tab. */
-  another(): MockRepository {
-    return new MockRepository({ holds: async () => this.agreed, onGiven: (fn) => void (this.given = fn) });
-  }
-
-  /** Something the browser tells the app, and all it does about it. */
-  async hear(...types: string[]): Promise<void> {
-    await this.on(async () => {
-      for (const type of types) for (const fn of this.handlers.get(type) ?? []) fn({ key: LOCAL_KEY });
-      await new Promise((done) => setTimeout(done));
-    });
-  }
-
-  /** The app stays in front for a while. */
-  async stay(ms: number): Promise<void> {
-    for (let t = 0; t < ms; t += 15_000) {
-      later(15_000);
-      await this.hear("focus");
-    }
-  }
-
-  /** What ConjureOS does when this device is online. */
-  sync(): void {
-    for (const [path, row] of this.cloud) {
-      if (this.synced.get(path) === row.version) continue;
-      const mine = this.files.get(path);
-      if (this.dirty.has(path) && mine !== undefined && mine !== row.text) {
-        // Both changed: the later one (this device's) stands, the other is kept.
-        this.files.set(`${path}.conflict.${Date.now()}`, row.text);
-        this.dirty.add(`${path}.conflict.${Date.now()}`);
-      } else if (!this.dirty.has(path)) {
-        this.files.set(path, row.text);
-      }
-      this.synced.set(path, row.version);
-    }
-    for (const path of this.dirty) {
-      const text = this.files.get(path);
-      if (text === undefined) {
-        this.cloud.delete(path);
-        continue;
-      }
-      const version = (this.cloud.get(path)?.version ?? 0) + 1;
-      this.cloud.set(path, { text, version });
-      this.synced.set(path, version);
-    }
-    this.dirty.clear();
-  }
-}
 
 const food = (name: string): DiaryEntry["food"] => ({
   id: name,
@@ -171,16 +31,7 @@ const imperial: Profile = { ...DEFAULT_PROFILE, units: "imperial" };
 let cloud: Cloud;
 let phone: Device;
 let desk: Device;
-const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
-/** One device after the other opens the app online, then the first again. */
-async function settle(): Promise<void> {
-  for (const d of [phone, desk, phone, desk]) {
-    later(1000);
-    d.sync();
-    await d.open();
-    d.sync();
-  }
-}
+const settle = () => settleAll(phone, desk);
 /** Two devices that have both had the app for a while. */
 async function bothOpen(): Promise<void> {
   await phone.open();
@@ -654,6 +505,22 @@ describe("the account's file is not there", () => {
     await desk.open();
     expect(await names(desk)).toEqual(["Eggs", "Soup"]);
   });
+
+  it("a browser whose storage is full does not read its old copy again at every save", async () => {
+    await bothOpen();
+    phone.storageFails = true;
+    const old = phone.storage.get(LOCAL_KEY)!;
+    const parse = vi.spyOn(JSON, "parse");
+    for (const name of ["Eggs", "Soup", "Toast"]) await phone.on(log(name));
+    expect(parse.mock.calls.filter(([text]) => text === old).length).toBeLessThan(2);
+    // One that was changed in another tab is.
+    phone.storage.set(LOCAL_KEY, JSON.stringify({ ...JSON.parse(old), updatedAt: "2020-01-01T00:00:00.000Z" }));
+    parse.mockClear();
+    await phone.on(log("Tea"));
+    expect(parse.mock.calls.filter(([text]) => text === phone.storage.get(LOCAL_KEY))).toHaveLength(1);
+    parse.mockRestore();
+    expect(await names(phone)).toEqual(["Eggs", "Porridge", "Soup", "Tea", "Toast"]);
+  });
 });
 
 describe("the agreement to keep health data", () => {
@@ -774,6 +641,70 @@ describe("the agreement to keep health data", () => {
       expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(true);
     },
   );
+
+  it("so is what another device logged in the last minutes before, and nothing it logs after", async () => {
+    await bothOpen();
+    later(10 * MIN);
+    await phone.on(log("Eggs"));
+    phone.sync();
+    phone.agreed = desk.agreed = false;
+    later(2 * MIN);
+    desk.sync();
+    await desk.open();
+    await desk.on((r) => r.clearDiary());
+    expect(await desk.on((r) => r.deletionsReachedAccount())).toBe(true);
+    expect(JSON.parse(desk.files.get("store.json")!).diary).toEqual([]);
+    // The phone had not heard of it.
+    phone.agreed = desk.agreed = true;
+    later(MIN);
+    await phone.on(log("Soup"));
+    await settle();
+    expect(await names(phone)).toEqual(["Soup"]);
+    expect(await names(desk)).toEqual(["Soup"]);
+  });
+
+  it("what is deleted on another device goes from this one too, and nothing else of it is taken in", async () => {
+    await bothOpen();
+    phone.changed = new Map();
+    phone.agreed = false;
+    await phone.open();
+    const kept = () => JSON.parse(phone.storage.get(LOCAL_KEY)!);
+    for (const deleted of ["clearDiary", "clearWater"] as const) {
+      later(10 * MIN);
+      await phone.on((r) => r.addWater({ date: DAY, ml: 100 }));
+      later(10 * MIN);
+      await desk.on((r) => r[deleted]());
+      await desk.on((r) => r.addSymptom({ date: DAY, label: "Cramps" }));
+      desk.sync();
+      phone.sync();
+      await phone.stay(MIN);
+      expect(kept()).toMatchObject({ diary: [], symptoms: [] });
+    }
+    expect(kept().water).toEqual([]);
+    expect(await phone.on((r) => r.listDiary(DAY))).toEqual([]);
+    expect(JSON.parse(phone.files.get("store.json")!).symptoms).toHaveLength(2);
+  });
+
+  it("whether anything is stored also counts what only a copy beside the file holds, and not what was deleted elsewhere", async () => {
+    const holds = () => desk.on((r) => r.holdsAnything());
+    desk.agreed = false;
+    await phone.open();
+    await phone.on(log("Eggs")); // too soon for a file: it goes beside where one will be
+    desk.sync();
+    await desk.open();
+    expect(await holds()).toBe(false);
+    phone.sync();
+    desk.sync();
+    expect([...desk.files.keys()]).not.toContain("store.json");
+    expect(await holds()).toBe(true);
+    await phone.stay(3 * MIN);
+    await settle();
+    await phone.stay(3 * MIN);
+    await phone.on((r) => r.clearDiary());
+    phone.sync();
+    desk.sync();
+    expect(await holds()).toBe(false);
+  });
 
   it("and leaves what this device had put there before there was a file", async () => {
     await phone.open();

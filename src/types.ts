@@ -369,6 +369,10 @@ export interface SafetyIntake {
   /** When these answers were given. Absent on a plan from before this was kept,
    *  whose `createdAt` says it. */
   answeredAt?: string;
+  /** When each of them was given, by question (data/mergeStores.ts, `repliesTo`),
+   *  so that an answer is changed only by a later one to the same question.
+   *  A question that is not here was never answered: its box was left alone. */
+  times?: Record<string, string>;
   /** The age on the profile was typed by the person, and the sex picked by
    *  them. Older versions filled both in and kept no word of it. */
   ageGiven?: true;

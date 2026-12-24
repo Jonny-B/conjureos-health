@@ -3,7 +3,10 @@ import type { DailyCheckoff, Plan, Profile } from "../types";
 import { DEFAULT_PROFILE, SAFETY_OUTLIVES_PLAN } from "../types";
 import type { StoreShape } from "./mockRepository";
 import {
+  type Answers,
   LISTS,
+  answersOn,
+  changeAnswers,
   changeTime,
   clearRows,
   draftOf,
@@ -61,9 +64,16 @@ describe("mergeStores", () => {
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
     let clock = 0;
-    const answers = () =>
+    // Answered on a screen that showed them or did not, or before each had a time.
+    const say = (from: Profile | Plan): Answers => {
+      const was = (from as { safety?: Answers }).safety;
+      const edited = { ageBand: ["under_18", "18_39", "40_59", "60_plus"][rnd(4)]!, pregnant: !!rnd(2), injuries: ["x", "y", "z"].filter(() => rnd(2)), ...(rnd(2) ? { ageGiven: true as const } : {}) };
+      if (rnd(3)) return changeAnswers(was, rnd(2) ? (was ?? null) : null, edited, clock, rnd(2) ? ["ageBand"] : []);
+      return { ...edited, ...(rnd(3) ? { answeredAt: iso(clock) } : {}) };
+    };
+    const answers = (from: Plan) =>
       rnd(2)
-        ? { safety: { pregnant: !!rnd(2), injuries: ["x", "y", "z"].filter(() => rnd(2)), ...(rnd(3) ? { answeredAt: iso(clock) } : {}) }, ...(rnd(2) ? { safetyAsked: true } : { safetyOpen: { injuries: [`${rnd(3)}`] } }), ...(rnd(3) ? { safetyAskedAt: iso(clock) } : {}) }
+        ? { safety: say(from), ...(rnd(2) ? { safetyAsked: true } : { safetyOpen: { injuries: [`${rnd(3)}`] } }), ...(rnd(3) ? { safetyAskedAt: iso(clock) } : {}) }
         : {};
     for (let round = 0; round < 1000; round++) {
       const devices: StoreShape[] = [EMPTY, EMPTY, EMPTY].map(withNotes);
@@ -89,9 +99,9 @@ describe("mergeStores", () => {
                   if (act === 6) s.dayLogs[date] = { ...(s.dayLogs[date] ?? { date, goalsCompleted: [] }), ...(rnd(2) ? { weightKg: rnd(90) } : { excludedWearableKeys: [`${rnd(9)}`] }) } as never;
                   if (act === 7) rnd(3) ? (s.profile = { ...DEFAULT_PROFILE, heightCm: 150 + rnd(9) }) : clearRows(s, clock, rnd(2) ? "water" : "dayLogs");
                   if (act === 9) s.profile = rnd(5) ? { ...(s.profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const }), units: rnd(2) ? "metric" : "imperial" } : null;
-                  if (act === 9 && s.profile && rnd(2)) s.profile = { ...s.profile, ...(rnd(2) ? { age: 20 + rnd(9), safety: { pregnant: !!rnd(2), answeredAt: iso(clock), ageGiven: true } } : { weightKg: 60 + rnd(9) }) } as Profile;
+                  if (act === 9 && s.profile && rnd(2)) s.profile = { ...s.profile, ...(rnd(2) ? { age: 15 + rnd(50), safety: say(s.profile), ...(rnd(2) ? { given: ["sex"] } : {}) } : { weightKg: 60 + rnd(9) }) } as Profile;
                   if (act === 10) s.plan = rnd(4) ? plan(`p${rnd(3)}`, {}, { createdAt: iso(clock) }) : null;
-                  if (act === 11 && s.plan) s.plan = plan(s.plan.id, { [rnd(2) ? "a" : "b"]: rnd(3) && clock }, { createdAt: s.plan.createdAt, goalText: `${rnd(3)}`, ...answers() });
+                  if (act === 11 && s.plan) s.plan = plan(s.plan.id, { [rnd(2) ? "a" : "b"]: rnd(3) && clock }, { createdAt: s.plan.createdAt, goalText: `${rnd(3)}`, ...answers(s.plan) });
                   if (act === 12) s.dayLogs[date] = { date, goalsCompleted: ["x", "y"].filter(() => rnd(2)), wearableKcalOverrides: rnd(2) ? { [`k${rnd(2)}`]: rnd(9) } : undefined };
                 });
       }
@@ -174,6 +184,8 @@ describe("mergeStores", () => {
 
   describe("the safety answers on a plan", () => {
     const no = { ageBand: "18_39", pregnant: false, cardiacFlag: false, injuries: [] as string[] };
+    /** The times of answers given at this moment. */
+    const at = (ms: number, ...questions: string[]) => ({ answeredAt: iso(ms), times: Object.fromEntries(questions.map((q) => [q, iso(ms)])) });
     const answer = (s: StoreShape, at: number, over: object, asked: object = { safetyAsked: true }) =>
       change(s, at, (d) => (d.plan = { ...d.plan, safety: { ...no, ...over }, ...asked } as unknown as Plan));
     const edit = (s: StoreShape, at: number, over: object) => change(s, at, (d) => (d.plan = { ...d.plan, ...over } as Plan));
@@ -193,7 +205,7 @@ describe("mergeStores", () => {
 
     it("are the last ones given, a no after a yes too, with what is still to be asked", () => {
       const yes = answer(both, nine, { injuries: ["knee"], pregnant: true, answeredAt: iso(nine) }, { safetyOpen: { injuries: ["back"] }, safetyAskedAt: iso(nine) });
-      const later = answer(yes, fivePast, { answeredAt: iso(fivePast) }, { safetyAsked: true, safetyOpen: undefined, safetyAskedAt: iso(fivePast) });
+      const later = answer(yes, fivePast, at(fivePast, "pregnant", "injury:knee"), { safetyAsked: true, safetyOpen: undefined, safetyAskedAt: iso(fivePast) });
       const all = merged(later, edit(yes, fivePast + MIN, { goalText: "longer" }));
       expect(all.plan).toMatchObject({ goalText: "longer", safety: { pregnant: false, injuries: [] }, safetyAsked: true });
       expect(all.plan).not.toHaveProperty("safetyOpen");
@@ -213,11 +225,14 @@ describe("mergeStores", () => {
       expect(merged(answer(both, fivePast, {}), answer(both, nine, {}, { safetyOpen: open })).plan).toMatchObject({ safetyOpen: open });
     });
 
-    it("with a time stand over ones without; of two without, all that is to be careful about is kept", () => {
+    it("without a time, all that is to be careful about is kept: a no may be a box nobody ticked", () => {
       const undated = answer(both, fivePast, { cardiacFlag: true, injuries: ["knee", "back"] }, {});
       expect(merged(answer(both, nine, { pregnant: true, answeredAt: iso(nine) }), undated).plan).toMatchObject({
-        safety: { pregnant: true, cardiacFlag: false, injuries: [] },
+        safety: { pregnant: true, cardiacFlag: true, injuries: ["back", "knee"] },
       });
+      // A no that was given stands over it.
+      const given = answer(undated, nine, at(nine, "cardiacFlag", "injury:back"));
+      expect(merged(given, undated).plan).toMatchObject({ safety: { cardiacFlag: false, injuries: ["knee"] } });
       const other = answer(both, nine, { pregnant: true, injuries: ["wrist", "back"] }, {});
       expect(merged(other, undated).plan).toMatchObject({
         safety: { pregnant: true, cardiacFlag: true, injuries: ["back", "knee", "wrist"] },
@@ -269,6 +284,10 @@ describe("mergeStores", () => {
     const fresh = change(EMPTY, T0 + MIN, (s) => (s.profile = { ...blank, age: 45, goalWeightKg: 80, setup: { completedSteps: ["goal"] } } as Profile));
     expect(merged(account, fresh).profile).toEqual({ ...mine, goalWeightKg: 80, setup: { completedSteps: ["goal"] } });
     expect(merged(change(account, T0 + DAY, (s) => (s.profile = { ...mine, goalWeightKg: 85 })), fresh).profile?.goalWeightKg).toBe(85);
+    // One that was emptied stays so until it is given again, on any profile.
+    const none = change(change(EMPTY, T0, (s) => (s.profile = { ...mine, goalWeightKg: 90 })), T0 + DAY, (s) => (s.profile = mine));
+    expect(merged(none, fresh).profile?.goalWeightKg).toBeUndefined();
+    expect(merged(none, change(fresh, T0 + 2 * DAY, (s) => (s.profile = { ...s.profile!, goalWeightKg: 81 }))).profile).toMatchObject({ goalWeightKg: 81, weightKg: 91 });
     // Numbers that were given and happen to be the ones an app starts with.
     const average = { ...DEFAULT_PROFILE, placeholderStats: false } as unknown as Profile;
     expect(merged(account, change(EMPTY, T0 + MIN, (s) => (s.profile = average))).profile).toEqual(average);
@@ -277,9 +296,9 @@ describe("mergeStores", () => {
     expect(merged(fresh, other).profile).toEqual({ ...blank, age: 45, goalWeightKg: 70, setup: { completedSteps: ["goal"] } });
   });
 
-  it("the safety answers are the last ones given, with their age and sex, whatever else changed since", () => {
-    type Answered = Omit<Profile, "safety"> & { safety?: { pregnant: boolean; answeredAt: string; ageGiven?: true; sexGiven?: true } };
-    const told = (at: number, over: object = {}) => ({ pregnant: true, answeredAt: iso(at), ageGiven: true as const, ...over });
+  it("the safety answers, age and sex are the last ones given, whatever else changed since", () => {
+    type Answered = Omit<Profile, "safety"> & { safety?: { pregnant: boolean; answeredAt: string; ageGiven?: true } };
+    const told = (at: number, over: object = {}) => ({ ageBand: "18_39", ageGiven: true as const, answeredAt: iso(at), pregnant: true, times: { ageBand: iso(at), pregnant: iso(at) }, ...over });
     const mine = { ...DEFAULT_PROFILE, age: 52, sex: "male", heightCm: 183, weightKg: 91 } as Answered;
     const blank = { ...DEFAULT_PROFILE, placeholderStats: true } as Answered;
     const save = (s: StoreShape, at: number, profile: Answered) => change(s, at, (d) => (d.profile = profile as Profile));
@@ -288,10 +307,10 @@ describe("mergeStores", () => {
     const asked = save(both, T0 + MIN, { ...mine, age: 33, sex: "female", safety: told(T0 + MIN) });
     const heavier = save(both, T0 + DAY, { ...mine, weightKg: 93, units: "imperial" });
     expect(merged(asked, heavier).profile).toEqual({ ...mine, weightKg: 93, units: "imperial", age: 33, sex: "female", safety: told(T0 + MIN) });
-    // Later answers there, though the profile here changed last.
+    // Later answers there, though the profile here changed last. The sex is as it was given last.
     const again = save(heavier, T0 + DAY, { ...mine, age: 34, safety: told(T0 + DAY, { pregnant: false }) });
     const since = save(asked, T0 + 2 * DAY, { ...(asked.profile as Answered), weightKg: 88 });
-    expect(merged(since, again).profile).toMatchObject({ weightKg: 88, age: 34, sex: "male", safety: { pregnant: false } });
+    expect(merged(since, again).profile).toMatchObject({ weightKg: 88, age: 34, sex: "female", safety: { pregnant: false } });
     // Given on a new device, before the account's file: with the units chosen
     // there, and the body numbers of the account. The sex was not asked.
     const fresh = save(save(EMPTY, T0 + DAY, { ...blank, units: "imperial" }), T0 + DAY + 1, { ...blank, units: "imperial", age: 41, safety: told(T0 + DAY + 1) });
@@ -323,12 +342,29 @@ describe("mergeStores", () => {
     // Not over later ones, and not when everything was deleted.
     const later = change(both, T0 + MIN, (s) => {
       s.plan = null;
-      s.profile = { ...s.profile!, safety: { ...answers, pregnant: false, answeredAt: iso(T0) } } as unknown as Profile;
+      s.profile = { ...s.profile!, safety: { ...answers, pregnant: false, answeredAt: iso(T0), times: { pregnant: iso(T0) } } } as unknown as Profile;
     });
     expect(merged(both, later).profile).toMatchObject({ safety: { pregnant: false } });
     const gone = change(ended, T0 + DAY, (s) => (s.profile = null));
     const units = change(gone, T0 + 2 * DAY, (s) => (s.profile = { ...DEFAULT_PROFILE, units: "imperial" }));
     for (const s of [gone, units]) expect((merged(both, s).profile as { safety?: object } | null)?.safety).toBeUndefined();
+  });
+
+  it.runIf(!SAFETY_OUTLIVES_PLAN)("an answer given for a plan after it was ended elsewhere waits for the next one", () => {
+    const say = (s: StoreShape, at: number, over: Answers) => change(s, at, (d) => (d.plan = { ...d.plan, safety: changeAnswers(answersOn(d.plan as { safety?: Answers }), null, over, at) } as unknown as Plan));
+    const both = say(change(EMPTY, T0, (s) => (s.plan = plan("p"))), T0, { pregnant: true });
+    const ended = change(both, T0 + DAY, (s) => (s.plan = null));
+    const phone = say(both, T0 + 2 * DAY, { cardiacFlag: true });
+    const between = merged(ended, phone);
+    expect(between).toMatchObject({ plan: null, sync: { answers: { cardiacFlag: true } } });
+    expect(between.sync!.answers).not.toHaveProperty("pregnant");
+    const next = (s: StoreShape) => change(s, T0 + 3 * DAY, (d) => (d.plan = plan("q", {}, { safety: { pregnant: false, cardiacFlag: false, times: {} } })));
+    for (const s of [next(between), merged(between, next(ended)), merged(phone, next(ended))]) {
+      expect(s).toMatchObject({ plan: { id: "q", safety: { pregnant: false, cardiacFlag: true } } });
+      expect(s.sync).not.toHaveProperty("answers");
+    }
+    // Deleted with a plan that is ended after it.
+    expect(merged(change(next(between), T0 + 4 * DAY, (s) => (s.plan = null)), between).sync).not.toHaveProperty("answers");
   });
 
   it("a profile that was cleared stays cleared, also over a new device's units, until one is given again", () => {

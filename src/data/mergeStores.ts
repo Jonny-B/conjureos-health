@@ -61,8 +61,14 @@ export interface SyncNotes {
   rows: Partial<Record<ListKind, Times>>;
   /** Rows deleted, by id. Kept a year (see `forgetOldDeletions`). */
   deleted: Partial<Record<ListKind, Times>>;
-  /** Nothing of this kind from before this moment is kept. */
-  cleared: Partial<Record<ListKind | "profile", string>>;
+  /** Nothing of this kind from before this moment is kept. "plan" is there for
+   *  the safety answers that were deleted with it. */
+  cleared: Partial<Record<ListKind | "profile" | "plan", string>>;
+  /** Safety answers given for a plan after it was ended on another device, in
+   *  Conjure Fitness, which keeps them on the plan: they wait for the next one. */
+  answers?: Answers;
+  /** What on the profile changed at another time than it did last, by field. */
+  fields?: Times;
   /** What on a day changed at another time than its row did, by date and fact
    *  (see `factsOf`). */
   days?: Record<string, Times>;
@@ -89,6 +95,145 @@ const text = (v: unknown): string => JSON.stringify(v) ?? "";
 /** The date a stamp ends with, dated or not. */
 const dateIn = (stamp: string): string => stamp.slice(stamp.lastIndexOf("|") + 1);
 const isDated = (stamp: string): boolean => stamp !== "" && !stamp.startsWith(UNDATED);
+const sorted = <T>(entries: [string, T][]): Record<string, T> =>
+  Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** A value and when it was given that value. */
+interface Side<T = unknown> {
+  v: T;
+  at: string;
+}
+
+/** Which of two versions is the later: 1 the first, -1 the second. Two of the
+ *  same moment are told apart by what they say, never by which came first. */
+function order(a: Side, b: Side): number {
+  if (a.at !== b.at) return a.at > b.at ? 1 : -1;
+  return a.v === b.v || text(a.v) >= text(b.v) ? 1 : -1;
+}
+
+// ── The safety check's answers ───────────────────────────────────────
+
+/** They are on the plan, and in Conjure Health with the profile as well. */
+export interface Answers {
+  ageBand?: string;
+  pregnant?: boolean;
+  cardiacFlag?: boolean;
+  injuries?: string[];
+  /** When the last of them was given. */
+  answeredAt?: string;
+  /** When each was given, by question (see `repliesTo`). One that is not here was
+   *  never given. Absent on answers from before this was kept. */
+  times?: Times;
+  ageGiven?: true;
+  sexGiven?: true;
+}
+
+const FLAGS = ["pregnant", "cardiacFlag"] as const;
+const INJURY = "injury:";
+/** From the least care to the most. */
+const BANDS = ["18_39", "40_59", "60_plus", "under_18"];
+const bandOf = (age: number): string => BANDS[age < 18 ? 3 : age >= 60 ? 2 : age >= 40 ? 1 : 0]!;
+
+type Reply = Side<string | boolean>;
+const careIn = (v: string | boolean): number => (typeof v === "string" ? BANDS.indexOf(v) : Number(v));
+
+/**
+ * Each question of the safety check with its answer: "ageBand", "pregnant",
+ * "cardiacFlag", and "injury:knee" for every injury. In answers without times,
+ * one that calls for care is as old as they are. Any other counts as never
+ * given: a box nobody ticked, or an age an older version filled in.
+ */
+function repliesTo(s: Answers | undefined): Map<string, Reply> {
+  const out = new Map<string, Reply>();
+  const put = (question: string, v: string | boolean, care: boolean) =>
+    out.set(question, { v, at: (s?.times ? s.times[question] : care && s?.answeredAt) || "" });
+  if (s?.ageBand) put("ageBand", s.ageBand, careIn(s.ageBand) > 1);
+  for (const flag of FLAGS) if (s?.[flag] !== undefined) put(flag, s[flag], s[flag]);
+  for (const question of Object.keys(s?.times ?? {})) if (question.startsWith(INJURY)) put(question, false, false);
+  for (const region of s?.injuries ?? []) put(INJURY + region, true, true);
+  return out;
+}
+
+/** What is said of these answers besides them. */
+function asideOf({ ageBand: _a, pregnant: _p, cardiacFlag: _c, injuries: _i, answeredAt: _at, times: _t, ageGiven: _ag, sexGiven: _sg, ...rest }: Answers): object {
+  return rest;
+}
+
+function answersFrom<T extends Answers>(rest: T, replies: Map<string, Reply>): T {
+  const out: Answers = { ...rest };
+  const injuries: string[] = [];
+  const times: Times = {};
+  for (const [question, { v, at }] of [...replies].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (question.startsWith(INJURY)) v && injuries.push(question.slice(INJURY.length));
+    else (out as Record<string, unknown>)[question] = v;
+    if (at) times[question] = at;
+  }
+  if (injuries.length || out.injuries) out.injuries = injuries;
+  out.answeredAt = Object.values(times).reduce(max, max(rest.answeredAt)) || undefined;
+  out.times = times;
+  return sorted(Object.entries(out).filter(([, v]) => v !== undefined)) as T;
+}
+
+/** Two copies of the answers as one: each question as it was answered last, or
+ *  of the same moment, with the answer that calls for care. */
+export function joinAnswers<T extends Answers>(a: T | undefined, b: T | undefined): T | undefined {
+  if (!a || !b || text(a) === text(b)) return a ?? b;
+  const [p, q] = [repliesTo(a), repliesTo(b)];
+  const replies = new Map(p);
+  for (const [question, theirs] of q) {
+    const mine = p.get(question);
+    const later = !mine || (mine.at === theirs.at ? careIn(theirs.v) > careIn(mine.v) : theirs.at > mine.at);
+    if (later) replies.set(question, theirs);
+  }
+  const [x, y] = [a, b].map((s) => ({ v: asideOf(s), at: s.answeredAt ?? "" })) as [Side, Side];
+  const last = order(x, y) > 0 ? a : b;
+  const given = { ageGiven: a.ageGiven ?? b.ageGiven, sexGiven: a.sexGiven ?? b.sexGiven };
+  return answersFrom({ ...last, ...given, injuries: a.injuries ?? b.injuries, answeredAt: max(a.answeredAt, b.answeredAt) }, replies);
+}
+
+/**
+ * The answers in force (`stored`) with what the person changed of them. `seen`
+ * is what the screen opened with, null for nothing: only a question answered
+ * there gets a new time, so that a screen never takes back what it did not
+ * show. `again` names a question that was answered though its answer reads the
+ * same. A change is later than every answer known here, on a slow clock too.
+ */
+export function changeAnswers<T extends Answers>(stored: T | undefined, seen: Answers | null, edited: T, now: number, again: string[] = []): T {
+  const known = joinAnswers<Answers>(stored, seen ?? undefined);
+  const replies = repliesTo(known);
+  const last = [...replies.values()].reduce((at, reply) => max(at, reply.at), max(known?.answeredAt));
+  const at = max(iso(now), last && iso(Date.parse(last) + 1));
+  const [was, is] = [repliesTo(seen ?? undefined), repliesTo(edited)];
+  for (const question of new Set([...was.keys(), ...is.keys(), ...again])) {
+    const v = is.get(question)?.v ?? false;
+    if (v !== (was.get(question)?.v ?? false) || again.includes(question)) replies.set(question, { v, at });
+    else if (!replies.has(question)) replies.set(question, { v, at: "" });
+  }
+  const given = { ageGiven: edited.ageGiven ?? known?.ageGiven, sexGiven: edited.sexGiven ?? known?.sexGiven };
+  return answersFrom({ ...known, ...asideOf(edited), ...given, injuries: known?.injuries ?? edited.injuries } as T, replies);
+}
+
+const answersOf = (from: Profile | Plan | null): Answers | undefined => (from as { safety?: Answers } | null)?.safety;
+
+/** The answers on a plan. It says itself when, in a copy that says no more. */
+export function answersOn<T extends Answers>(plan: { safety?: T; createdAt?: string } | null | undefined): T | undefined {
+  const safety = plan?.safety;
+  return safety && !safety.answeredAt && plan.createdAt ? { ...safety, answeredAt: plan.createdAt } : safety;
+}
+
+/** Only what was answered after this moment. */
+function answersAfter(answers: Answers | undefined, cleared = ""): Answers | undefined {
+  if (!answers || !cleared) return answers;
+  const left = [...repliesTo(answers)].filter(([, { at }]) => at > cleared);
+  return left.length ? answersFrom(asideOf(answers), new Map(left)) : undefined;
+}
+
+/** `to` with these answers joined to its own. */
+function withAnswers<T extends Profile | Plan>(to: T, answers: Answers | undefined): T {
+  const own = "createdAt" in to ? answersOn(to as { safety?: Answers }) : answersOf(to);
+  const safety = joinAnswers(own, answers);
+  return text(safety) === text(own) ? to : { ...to, safety };
+}
 
 /** A day has one weigh-in and one check-off, so those go by date. */
 function rowsOf(store: StoreShape, kind: ListKind): Map<string, Row> {
@@ -152,9 +297,12 @@ function madeAt(row: Row): string {
  */
 export function withNotes(store: StoreShape): StoreShape {
   if (store.sync) {
-    const { since, before, planSet, ticks, changed, rows, deleted, cleared, days } = store.sync;
+    const { since, before, planSet, ticks, changed, rows, deleted, cleared, days, fields, answers } = store.sync;
     const sync: SyncNotes = {
-      since, before, planSet, ticks, changed: { ...changed }, rows: { ...rows }, deleted: { ...deleted }, cleared: { ...cleared }, ...(days ? { days: { ...days } } : {}),
+      since, before, planSet, ticks, changed: { ...changed }, rows: { ...rows }, deleted: { ...deleted }, cleared: { ...cleared },
+      ...(days ? { days: { ...days } } : {}),
+      ...(fields ? { fields } : {}),
+      ...(answers ? { answers } : {}),
     };
     return fillNotes({ ...store, sync });
   }
@@ -219,9 +367,12 @@ export function clearOne(store: StoreShape, now: number, kind: SingleKind): void
   if (kind === "plan") {
     sync.planSet = at;
     delete sync.ticks;
+    delete sync.answers;
+    if (!SAFETY_OUTLIVES_PLAN) sync.cleared.plan = at;
   } else if (kind === "profile") {
     sync.cleared.profile = at;
     delete sync.changed.units;
+    delete sync.fields;
   }
 }
 
@@ -232,9 +383,13 @@ export function draftOf(store: StoreShape): StoreShape {
   return draft;
 }
 
-/** Date what differs between `before` and `after`, in `after`'s notes. */
+/** Date what differs between `before` and `after`, in `after`'s notes. A safety
+ *  answer that was there stays: a save that says nothing newer of it was made
+ *  from a copy that had not heard it. */
 export function noteChanges(before: StoreShape, after: StoreShape, at: string): void {
   const sync = after.sync!;
+  if (after.profile) after.profile = withAnswers(after.profile, answersOf(before.profile));
+  if (after.plan) after.plan = withAnswers(after.plan, before.plan ? answersOn(before.plan) : sync.answers);
   if (text(after.goals) !== text(before.goals)) sync.changed.goals = at;
   noteProfile(before.profile, after.profile, sync, at);
   notePlan(before.plan, after.plan, sync, at);
@@ -275,11 +430,44 @@ export function noteChanges(before: StoreShape, after: StoreShape, at: string): 
 const allButUnits = ({ units: _units, ...rest }: Profile): string =>
   text(Object.entries(rest).filter(([, v]) => v !== undefined).sort());
 
+const BODY = ["age", "sex", "heightCm", "weightKg"] as const;
+/** What of a profile is not merged field by field. */
+const APART = ["units", "safety", "given", "placeholderStats", "aiJournalConsent"];
+const fieldsOf = (...profiles: (Profile | null)[]): string[] =>
+  [...new Set(profiles.flatMap((p) => Object.keys(p ?? {})))].filter((field) => !APART.includes(field)).sort();
+const valueOf = (p: Profile | null, field: string): unknown => (p as unknown as Record<string, unknown> | null)?.[field];
+
+/** The person said this one is theirs, whatever it reads. */
+const isTold = (p: Profile, field: string): boolean =>
+  !!(p as { given?: string[] }).given?.includes(field) ||
+  !!((field === "age" && answersOf(p)?.ageGiven) || (field === "sex" && answersOf(p)?.sexGiven));
+
+/** How sure it is that a person gave it: 0 for what a profile starts from, 1 for
+ *  another body number on a profile that says those are nobody's, 2 for anything
+ *  else, emptied (`at`) included, and 3 where the app kept word of it. */
+function givenness(p: Profile, field: string, at = ""): number {
+  const v = valueOf(p, field);
+  if (v === undefined) return at ? 2 : 0;
+  if (isTold(p, field)) return 3;
+  if (!isPlaceholder(p)) return 2;
+  if (v === valueOf(DEFAULT_PROFILE, field)) return 0;
+  return (BODY as readonly string[]).includes(field) ? 1 : 2;
+}
+
+/** When the person answered how old they are. The age on a profile goes with that
+ *  answer, or the two could come from different copies. */
+const ageAt = (p: Profile): string => repliesTo(answersOf(p)).get("ageBand")?.at ?? "";
+
+/** When a field of a profile got its value. "" for one that was never there. */
+const fieldAt = ({ v, at, fields }: ProfileSide<Profile>, field: string): string =>
+  fields?.[field] || (field === "age" && ageAt(v)) || (valueOf(v, field) === undefined ? "" : at);
+
 function noteProfile(was: Profile | null, is: Profile | null, sync: SyncNotes, at: string): void {
   if (text(is) === text(was)) return;
   if (!is) {
     sync.changed.profile = sync.cleared.profile = at;
     delete sync.changed.units;
+    delete sync.fields;
     return;
   }
   // The units a first profile comes with were not chosen.
@@ -287,13 +475,36 @@ function noteProfile(was: Profile | null, is: Profile | null, sync: SyncNotes, a
   else sync.changed.units ??= UNDATED;
   // Nor was anything in one made only to hold the units.
   if (!was && !sync.cleared.profile && isPlaceholder(is) && allButUnits({ ...is, placeholderStats: undefined }) === allButUnits(DEFAULT_PROFILE)) sync.changed.profile = UNDATED;
-  else if (!was || allButUnits(is) !== allButUnits(was)) sync.changed.profile = at;
+  else if (!was) sync.changed.profile = at;
+  else if (allButUnits(is) !== allButUnits(was)) {
+    const before = { v: was, at: sync.changed.profile ?? UNDATED, fields: sync.fields };
+    const times: Times = { ...sync.fields };
+    for (const field of fieldsOf(was, is)) {
+      const given = givenness(is, field) > givenness(was, field);
+      const answered = field === "age" && ageAt(is) !== ageAt(was);
+      const changed = given || answered || text(valueOf(was, field)) !== text(valueOf(is, field));
+      const last = fieldAt(before, field);
+      times[field] = !changed ? last : answered && ageAt(is) > last ? ageAt(is) : at;
+    }
+    sync.changed.profile = at;
+    putFields(sync, is, times);
+  }
+}
+
+/** Keep the times of a profile's fields, but for what changed when it did last. */
+function putFields(sync: SyncNotes, profile: Profile, times: Times): void {
+  const { changed } = sync;
+  const kept = Object.entries(times).filter(([field, at]) => at && at !== fieldAt({ v: profile, at: changed.profile ?? "" }, field));
+  if (kept.length) sync.fields = sorted(kept);
+  else delete sync.fields;
 }
 
 function notePlan(was: Plan | null, is: Plan | null, sync: SyncNotes, at: string): void {
   if (text(is) === text(was)) return;
   sync.changed.plan = at;
+  delete sync.answers;
   const ticks: Times = {};
+  if (!is && !SAFETY_OUTLIVES_PLAN) sync.cleared.plan = at;
   if (!is || is.id !== was?.id) sync.planSet = at;
   else {
     const old = new Map(workoutsOf(was).map((w) => [w.id, w]));
@@ -330,20 +541,10 @@ function putDay(sync: SyncNotes, date: string, facts: Map<string, unknown>, time
   else delete sync.days;
 }
 
-const sorted = <T>(entries: [string, T][]): Record<string, T> =>
-  Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1)));
-
 function putTimes(all: Partial<Record<ListKind, Times>>, kind: ListKind, times: Times): void {
   const entries = Object.entries(times);
   if (entries.length) all[kind] = sorted(entries);
   else delete all[kind];
-}
-
-/** Which of two versions is the later: 1 the first, -1 the second. Two of the
- *  same moment are told apart by what they say, never by which came first. */
-function order(a: { v: unknown; at: string }, b: { v: unknown; at: string }): number {
-  if (a.at !== b.at) return a.at > b.at ? 1 : -1;
-  return text(a.v) >= text(b.v) ? 1 : -1;
 }
 
 /** One copy's day and another's, each fact the later of its own. `lives` says
@@ -366,13 +567,6 @@ function mergeDay(
   return { facts, times };
 }
 
-interface Side<T = unknown> {
-  v: T;
-  at: string;
-}
-
-const BODY = ["sex", "age", "heightCm", "weightKg"] as const;
-
 /** Body numbers nobody gave: a profile made to hold the units, or one other
  *  answer. Those were not marked at first. */
 function isPlaceholder(p: Profile): boolean {
@@ -380,98 +574,59 @@ function isPlaceholder(p: Profile): boolean {
 }
 
 /**
- * One copy's profile and another's. Numbers the person gave stand over
- * placeholders whatever the times, or a new device where the units are chosen
- * before the account's file arrives would replace the person's own. What was
- * given on the other one, and is missing on the one that stands, is kept.
+ * One copy's profile and another's, field by field: each as it was given last.
+ * What a person gave stands over a placeholder whatever the times (`givenness`),
+ * or a new device where the units are chosen before the account's file arrives
+ * would replace the person's own.
  */
-function mergeProfiles(mine: Side<Profile | null>, theirs: Side<Profile | null>): Side<Profile | null> {
-  if (!mine.v || !theirs.v) {
-    const has = mine.v ? mine : theirs;
-    return has.v ? has : { v: null, at: max(mine.at, theirs.at) };
+function mergeProfiles(mine: ProfileSide, theirs: ProfileSide): ProfileSide {
+  if (!mine.v && !theirs.v) return { v: null, at: max(mine.at, theirs.at) };
+  // One alone is given the same form as two together.
+  const both = [mine.v ? mine : theirs, theirs.v ? theirs : mine] as [ProfileSide<Profile>, ProfileSide<Profile>];
+  const profiles = both.map((s) => s.v);
+  const out: Record<string, unknown> = {};
+  const fields: Times = {};
+  for (const field of [...new Set([...fieldsOf(...profiles), ...both.flatMap((s) => Object.keys(s.fields ?? {}))])].sort()) {
+    const [a, b] = both.map((s) => {
+      const [v, at] = [valueOf(s.v, field), fieldAt(s, field)];
+      return { v, at, given: givenness(s.v, field, at) };
+    }) as [Side & { given: number }, Side & { given: number }];
+    const care = field === "age" && a.at === b.at ? careIn(bandOf(a.v as number)) - careIn(bandOf(b.v as number)) : 0;
+    const last = (a.given - b.given || care || order(a, b)) > 0 ? a : b;
+    fields[field] = last.at;
+    if (last.v !== undefined) out[field] = last.v;
   }
-  const [a, b] = [mine, theirs] as [Side<Profile>, Side<Profile>];
-  const [p, q] = [isPlaceholder(a.v), isPlaceholder(b.v)];
-  const [last, other] = (p === q ? order(a, b) > 0 : q) ? [a, b] : [b, a];
-  const out = { ...last.v } as unknown as Record<string, unknown>;
-  const isGiven = (from: Profile, field: string): boolean => {
-    const told = answersOf(from);
-    if ((field === "age" && told?.ageGiven) || (field === "sex" && told?.sexGiven)) return true;
-    const v = (from as unknown as Record<string, unknown>)[field];
-    return v !== undefined && !(isPlaceholder(from) && v === (DEFAULT_PROFILE as unknown as Record<string, unknown>)[field]);
-  };
-  // Of the same moment: one may be the other with what was kept this way.
-  if (p || q || a.at === b.at) {
-    for (const [field, v] of Object.entries(other.v)) {
-      if (field === "placeholderStats") continue;
-      if (field === "aiJournalConsent" && (other.v.aiJournalConsent?.acceptedAt ?? "") <= dateIn(last.at)) continue;
-      if (isGiven(other.v, field) && !isGiven(last.v, field)) out[field] = v;
-    }
-    if (p && q) out.placeholderStats = true;
-  }
-  // The safety answers are the last ones given, whatever else changed since, and
-  // so are the age and sex that were given with them.
-  const answers = answersOf(other.v);
-  if (isLaterAnswer(answers, last.v)) {
-    out.safety = answers;
-    for (const field of ["age", "sex"] as const) if (isGiven(other.v, field)) out[field] = other.v[field];
-  }
-  return { v: agreementAsGiven(out as unknown as Profile, other), at: last.at };
+  const real = profiles.filter((p) => !isPlaceholder(p));
+  if (!real.length) out.placeholderStats = true;
+  // Conjure Fitness says so of numbers that are the person's.
+  else if (real.some((p) => (p as { placeholderStats?: boolean }).placeholderStats === false)) out.placeholderStats = false;
+  const given = BODY.filter((field) => profiles.some((p) => (p as { given?: string[] }).given?.includes(field)));
+  if (profiles.some((p) => "given" in p)) out.given = given;
+  const safety = joinAnswers(answersOf(both[0].v), answersOf(both[1].v));
+  if (safety) out.safety = safety;
+  const agreement = agreementAsGiven(...both);
+  if (agreement) out.aiJournalConsent = agreement;
+  return { v: out as unknown as Profile, at: max(both[0].at, both[1].at), fields };
+}
+interface ProfileSide<T = Profile | null> extends Side<T> {
+  fields?: Times;
 }
 
-/** The safety check's answers, on a plan or kept with the profile. */
-interface Answers {
-  answeredAt?: string;
-  ageGiven?: true;
-  sexGiven?: true;
-}
-const answersOf = (from: Profile | Plan | null): Answers | undefined => (from as { safety?: Answers } | null)?.safety;
-const isLaterAnswer = <T extends Answers>(answers: T | undefined, than: Profile): answers is T => {
-  const has = answersOf(than);
-  return !!answers && (!has || (answers.answeredAt ?? "") > (has.answeredAt ?? ""));
-};
-
-/** The profile with the answers that were on a plan that is gone, if they are the
- *  latest: the app that ended it may be too old to have kept them. */
-function withAnswersOf(plan: Plan, profile: Profile, cleared: string): Profile {
-  const given = answersOf(plan);
-  const safety = given && { ...given, answeredAt: given.answeredAt ?? plan.createdAt };
-  return isLaterAnswer(safety, profile) && safety.answeredAt > cleared ? ({ ...profile, safety } as Profile) : profile;
-}
-
-/** The safety answers on a plan, and what of them is still to be asked. */
+/** What of a plan's safety answers is still to be asked, in Conjure Fitness. */
 interface Asked {
-  safety?: Answers & { pregnant?: boolean; cardiacFlag?: boolean; injuries?: string[] };
   safetyAsked?: boolean;
   safetyOpen?: object;
   safetyAskedAt?: string;
 }
 
-/**
- * `last` with the safety answers given last on either copy of the plan, and the
- * questions that were open last: an edit on a device that had not seen them must
- * not take them back, nor a question that came up since take back an answer.
- */
-function withLastAnswers(last: Plan, other: Plan): Plan {
-  const copies: Asked[] = [last, other];
-  const latest = (at: (p: Asked) => string | undefined): Asked | undefined => {
-    const [a, b] = copies.map((p) => at(p) ?? "") as [string, string];
-    return a === b ? undefined : copies[a > b ? 0 : 1];
-  };
-  const asked: Asked =
-    latest((p) => p.safetyAskedAt) ?? copies.find((p) => p.safetyOpen) ?? copies.find((p) => p.safetyAsked) ?? last;
+/** `last` with the questions that were open last on either copy of the plan: one
+ *  that came up on a device the other had not heard is not taken back. */
+function withLastQuestions(last: Plan, other: Plan): Plan {
+  const copies = [last, other] as Asked[];
+  const [a, b] = copies.map((p) => p.safetyAskedAt ?? "") as [string, string];
+  const asked = (a !== b ? copies[a > b ? 0 : 1] : (copies.find((p) => p.safetyOpen) ?? copies.find((p) => p.safetyAsked) ?? copies[0]))!;
   const out: Asked = { ...last, safetyAsked: asked.safetyAsked, safetyOpen: asked.safetyOpen, safetyAskedAt: asked.safetyAskedAt };
   for (const field of ["safetyAsked", "safetyOpen", "safetyAskedAt"] as const) if (out[field] === undefined) delete out[field];
-  const given = latest((p) => p.safety?.answeredAt);
-  if (given) out.safety = given.safety;
-  else if (!out.safety?.answeredAt && copies.some((p) => p.safety)) {
-    // Neither says when: whatever calls for care on either is kept.
-    const safety: NonNullable<Asked["safety"]> = { ...out.safety };
-    for (const flag of ["pregnant", "cardiacFlag"] as const) if (copies.some((p) => p.safety?.[flag])) safety[flag] = true;
-    const injuries = new Set(copies.flatMap((p) => p.safety?.injuries ?? []));
-    if (injuries.size > (safety.injuries?.length ?? 0)) safety.injuries = [...injuries].sort();
-    out.safety = safety;
-  }
   return out as Plan;
 }
 
@@ -487,7 +642,8 @@ const workoutsOf = (plan: Plan | null) => programOf(plan)?.workouts ?? [];
  * One copy's plan and another's. Of two plans the one that came later stands,
  * whatever was ticked in the other since; an ended plan counts from when it was
  * ended. Two copies of one plan are the later copy, with the workouts done and
- * the tests measured on both, and the safety answers given last.
+ * the tests measured on both. The safety answers of a plan that is gone are kept
+ * elsewhere (see `mergeStores`).
  */
 function mergePlans(mine: Side<Plan | null> & PlanNotes, theirs: Side<Plan | null> & PlanNotes): Side<Plan | null> & PlanNotes {
   const same = mine.v && mine.v.id === theirs.v?.id;
@@ -495,7 +651,7 @@ function mergePlans(mine: Side<Plan | null> & PlanNotes, theirs: Side<Plan | nul
   const [last, other] = (!same && set(mine) !== set(theirs) ? set(mine) > set(theirs) : order(mine, theirs) > 0) ? [mine, theirs] : [theirs, mine];
   if (!same) return last;
   const ticks: Times = {};
-  const plan = withLastAnswers(last.v!, other.v!);
+  const plan = withLastQuestions(withAnswers(last.v!, answersOn(other.v)), other.v!);
   const out = { ...last, v: plan, set: max(mine.set, theirs.set) || undefined, ticks };
   const theirWorkouts = new Map(workoutsOf(other.v).map((w) => [w.id, w]));
   const workouts = workoutsOf(plan).map((w) => {
@@ -559,6 +715,8 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
 
   const profileCleared = max(x.cleared.profile, y.cleared.profile);
   if (profileCleared) sync.cleared.profile = profileCleared;
+  const planCleared = max(x.cleared.plan, y.cleared.plan);
+  if (planCleared) sync.cleared.plan = planCleared;
   const hasProfile = (store: StoreShape, notes: SyncNotes): boolean =>
     !!store.profile && !(profileCleared && (notes.changed.profile ?? "") <= profileCleared);
 
@@ -566,7 +724,7 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
     { store: a, notes: x },
     { store: b, notes: y },
   ].map(({ store, notes }) => ({
-    profile: { v: hasProfile(store, notes) ? store.profile : null, at: notes.changed.profile ?? "" },
+    profile: { v: hasProfile(store, notes) ? store.profile : null, at: notes.changed.profile ?? "", fields: notes.fields },
     units: { v: hasProfile(store, notes) ? store.profile!.units : undefined, at: notes.changed.units ?? "" },
     goals: { v: store.goals, at: notes.changed.goals ?? "" },
     plan: { v: store.plan, at: notes.changed.plan ?? "", set: notes.planSet, ticks: notes.ticks },
@@ -576,6 +734,7 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
   const units = !theirs.units.v || (mine.units.v && order(mine.units, theirs.units) > 0) ? mine.units : theirs.units;
   out.profile = profile.v && { ...profile.v, units: units.v! };
   if (profile.at) sync.changed.profile = profile.at;
+  if (out.profile) putFields(sync, out.profile, profile.fields ?? {});
   if (out.profile && units.at) sync.changed.units = units.at;
 
   const goals = order(mine.goals, theirs.goals) > 0 ? mine.goals : theirs.goals;
@@ -587,10 +746,21 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
   if (plan.at) sync.changed.plan = plan.at;
   if (plan.set) sync.planSet = plan.set;
   if (plan.ticks && Object.keys(plan.ticks).length) sync.ticks = sorted(Object.entries(plan.ticks));
-  if (SAFETY_OUTLIVES_PLAN && out.profile) {
-    for (const { v } of [mine.plan, theirs.plan]) {
-      if (v && v.id !== out.plan?.id) out.profile = withAnswersOf(v, out.profile, profileCleared);
+  // The device that ended or replaced a plan may not have heard the last of its
+  // safety answers. What was not deleted with it goes to the profile in Conjure
+  // Health, and in Fitness to the plan that stands, or the next one.
+  const ended = [mine.plan.v, theirs.plan.v].flatMap((v) => (v && v.id !== out.plan?.id ? [answersOn(v)] : []));
+  const left = [x.answers, y.answers, ...ended].map((s) => answersAfter(s, SAFETY_OUTLIVES_PLAN ? profileCleared : planCleared)).reduce(joinAnswers, undefined);
+  if (left && !SAFETY_OUTLIVES_PLAN) {
+    if (out.plan) out.plan = withAnswers(out.plan, left);
+    else sync.answers = left;
+  } else if (left) {
+    if (!out.profile) {
+      out.profile = { ...DEFAULT_PROFILE, placeholderStats: true };
+      sync.changed.profile = profileCleared ? left.answeredAt! : UNDATED;
+      sync.changed.units = UNDATED;
     }
+    out.profile = withAnswers(out.profile, left);
   }
 
   for (const kind of LISTS) {
@@ -641,7 +811,7 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
 }
 
 interface Singles {
-  profile: Side<Profile | null>;
+  profile: ProfileSide;
   units: Side<Profile["units"] | undefined>;
   goals: Side<StoreShape["goals"]>;
   plan: Side<Plan | null> & PlanNotes;
@@ -653,12 +823,11 @@ interface Singles {
  * before it was given. So a withdrawal on one device is never undone by an
  * edit on another that had not heard of it.
  */
-function agreementAsGiven(profile: Profile | null, other: { v: unknown; at: string }): Profile | null {
-  const theirs = other.v as Profile | null;
-  if (!profile?.aiJournalConsent || !theirs || theirs.aiJournalConsent) return profile;
-  if (profile.aiJournalConsent.acceptedAt > dateIn(other.at)) return profile;
-  const { aiJournalConsent: _dropped, ...rest } = profile;
-  return rest as Profile;
+function agreementAsGiven(a: Side<Profile>, b: Side<Profile>): Profile["aiJournalConsent"] {
+  const [x, y] = [a.v.aiJournalConsent, b.v.aiJournalConsent];
+  if (x && y) return order({ v: x, at: x.acceptedAt }, { v: y, at: y.acceptedAt }) > 0 ? x : y;
+  const given = x ?? y;
+  return given && given.acceptedAt > dateIn((x ? b : a).at) ? given : undefined;
 }
 
 /**
@@ -679,22 +848,46 @@ export function forgetOldDeletions(store: StoreShape, now: number): StoreShape {
   return out;
 }
 
-/** Only what the person deleted, cleared or ended: merged into another copy it
- *  takes that out and brings nothing. */
-export function removalsOf(store: StoreShape): StoreShape {
-  const { changed, planSet, deleted, cleared } = notesOf(store);
+/**
+ * Only what the person deleted, cleared or ended: merged into another copy it
+ * takes that out and brings nothing. A clear is noted as some minutes earlier
+ * than it was, for the clocks of devices that had not been heard. `from` is a
+ * copy that is there to be read, so what it has from those minutes goes too.
+ */
+export function removalsOf(store: StoreShape, from?: StoreShape): StoreShape {
+  const { changed, planSet, deleted: noted, cleared } = notesOf(store);
   const gone: SyncNotes["changed"] = {};
   for (const kind of SINGLES) if (!store[kind] && isDated(changed[kind] ?? "")) gone[kind] = changed[kind];
+  const deleted = { ...noted };
+  for (const kind of from ? LISTS : []) {
+    const at = clearMade(cleared[kind]);
+    const times = { ...deleted[kind] };
+    for (const [id, row] of at ? rowsOf(from!, kind) : []) {
+      const last = from!.sync?.rows[kind]?.[id] ?? madeAt(row);
+      if (last > cleared[kind]! && last <= at) times[id] = max(times[id], at);
+    }
+    putTimes(deleted, kind, times);
+  }
   return {
     v: 3, profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [],
     sync: { changed: gone, ...(gone.plan ? { planSet } : {}), rows: {}, deleted, cleared },
   };
 }
 
+/** The same text for the same value, whatever order its fields are in. */
+const plain = (v: unknown): string =>
+  text(v && typeof v === "object" ? JSON.parse(text(v), (_key, x) => (x && typeof x === "object" && !Array.isArray(x) ? sorted(Object.entries(x)) : x)) : v);
+const isSame = (a: unknown, b: unknown): boolean => a === b || text(a) === text(b) || plain(a) === plain(b);
+
 /** Whether two copies hold the same, whatever order they hold it in. */
 export function sameStore(a: StoreShape, b: StoreShape): boolean {
-  const plain = (s: StoreShape) => text({ ...mergeStores(s, s), updatedAt: undefined });
-  return plain(a) === plain(b);
+  return (
+    [...SINGLES, "sync" as const].every((kind) => isSame(kind === "sync" ? notesOf(a) : a[kind], kind === "sync" ? notesOf(b) : b[kind])) &&
+    LISTS.every((kind) => {
+      const [mine, theirs] = [rowsOf(a, kind), rowsOf(b, kind)];
+      return mine.size === theirs.size && [...mine].every(([id, row]) => theirs.has(id) && isSame(row, theirs.get(id)));
+    })
+  );
 }
 
 /** Whether there is anything in it a person would miss. */
