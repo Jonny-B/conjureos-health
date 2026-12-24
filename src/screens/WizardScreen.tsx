@@ -9,7 +9,6 @@ import {
   BodyStatsFields,
   GoalWeightField,
   LowWeightNotice,
-  MIN_WEIGHT_KG,
   PlanDatesField,
   SexField,
   weeksBetween,
@@ -25,6 +24,7 @@ import { useAiAgreement } from "../components/useAiAgreement";
 import { reportSaveFailure } from "../data/saveFailure";
 import { AI_AGREEMENT_NOT_SAVED } from "../features/aiConsent";
 import { isAiNotAgreed } from "../features/aiGate";
+import { MIN_WEIGHT_KG } from "../features/units";
 
 type Step = "disclaimer" | "mode" | "safety" | "inputs" | "review";
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ActivityLevel, GoalDirection, Profile, Sex } from "../types";
 import { ACTIVITY_LABELS } from "../features/goals";
 import { NumberField, parseTyped } from "./NumberField";
-import { cmToIn, inToCm, weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { cmToIn, inToCm, MAX_WEIGHT_KG, MIN_WEIGHT_KG, weightToDisplay, weightToKg, weightUnit } from "../features/units";
 import { LOW_WEIGHT_LINE } from "../features/safety/intakeGate";
 import { AlertTriangle } from "./icons";
 
@@ -17,10 +17,6 @@ export const SEX_LABELS: Record<Sex, string> = {
   female: "Female",
   not_shared: "Not Shared",
 };
-
-/** The weights the app takes, wherever one is typed. */
-export const MIN_WEIGHT_KG = 25;
-export const MAX_WEIGHT_KG = 400;
 
 const DIRECTION_LABELS: Record<GoalDirection, string> = {
   lose: "Lose weight",

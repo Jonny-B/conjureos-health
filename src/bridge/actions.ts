@@ -96,7 +96,7 @@ import {
   sleepMinutes,
 } from "../features/sleep";
 import { DEFAULT_WATER_TARGET_ML, flOzToMl, fmtWater } from "../features/water";
-import { fmtWeight, lbToKg } from "../features/units";
+import { fmtWeight, lbToKg, weighInLimits } from "../features/units";
 import { getRecipe, markCooked, RecipesAppClosedError, type ListedRecipe } from "./recipeBridge";
 import {
   exerciseCaloriesForDate,
@@ -214,6 +214,15 @@ function asDate(v: unknown, field = "date"): string {
     throw new Error(`params.${field} must be a real calendar date (YYYY-MM-DD)`);
   }
   return s;
+}
+
+/** The day something the person did or felt was on: not one that has not come. A
+ *  weigh-in dated next year would be the weight now for a year. Food is
+ *  different: the diary lets a person plan a day ahead. */
+function asDayPast(v: unknown, field = "date"): string {
+  const date = asDate(v, field);
+  if (date > todayISO()) throw new Error(`params.${field} is a day that has not come yet`);
+  return date;
 }
 
 /** An id from a caller: non-empty, bounded, control characters stripped. */
@@ -1198,7 +1207,7 @@ async function logWorkout(raw?: unknown): Promise<{
   const calories = asNonNegInt(p.calories, "calories", 10000);
   const type = optString(p.type, "type", 40);
   const minutes = asNonNegInt(p.durationMin, "durationMin", 1440);
-  const date = asDate(p.date);
+  const date = asDayPast(p.date);
   const externalId = optString(p.externalId, "externalId", 100);
   const sourceApp = optString(p.sourceApp, "sourceApp", 60);
 
@@ -1296,7 +1305,7 @@ async function logWater(raw?: unknown): Promise<{ id: string; ml: number; value:
   // 4 L in one go is already well past a real drink; anything above is a
   // caller bug, not a big glass.
   const ml = Math.round(asMetricAmount(p, "ml", "oz", flOzToMl, 4000));
-  const date = asDate(p.date);
+  const date = asDayPast(p.date);
   const repo = await getRepository();
   const entry = await repo.addWater({ date, ml, loggedAt: new Date().toISOString() });
   notifyDataChanged();
@@ -1343,7 +1352,7 @@ async function logSleep(raw?: unknown): Promise<{
       "params.date is no longer accepted for logSleep — pass params.wakeDate, the date the user WOKE UP",
     );
   }
-  const wakeDate = asDate(p.wakeDate, "wakeDate");
+  const wakeDate = asDayPast(p.wakeDate, "wakeDate");
   const quality =
     p.quality === undefined || p.quality === null
       ? undefined
@@ -1371,7 +1380,7 @@ async function logSleep(raw?: unknown): Promise<{
 async function logSymptom(raw?: unknown): Promise<{ id: string; value: string; display: Card }> {
   const p = asObject(raw);
   const label = asString(p.label, "label", 60);
-  const date = asDate(p.date);
+  const date = asDayPast(p.date);
   const severity =
     p.severity === undefined || p.severity === null
       ? undefined
@@ -1402,8 +1411,17 @@ async function logWeight(raw?: unknown): Promise<{ date: string; weightKg: numbe
   const p = asObject(raw ?? {});
   // 2dp, like the weight card: at 1dp a pound entry doesn't survive the trip
   // (180.2 lb stored as 81.7 kg reads back as 180.1 lb).
-  const weightKg = Math.round(asMetricAmount(p, "kg", "lb", lbToKg, 500) * 100) / 100;
-  const date = asDate(p.date);
+  const weightKg = Math.round(asMetricAmount(p, "kg", "lb", lbToKg, Infinity) * 100) / 100;
+  // What the weigh-in box takes: a weight below the healthy range takes the
+  // calorie target away, so a slip ("5" for "55") must not be kept.
+  const inKg = p.lb === undefined || p.lb === null;
+  const { least, most } = weighInLimits(inKg ? "metric" : "imperial");
+  const given = coerceFinite(inKg ? p.kg : p.lb)!;
+  if (given < least || given > most) {
+    const [kg, lb] = [weighInLimits("metric"), weighInLimits("imperial")];
+    throw new Error(`the weight must be between ${kg.least} and ${kg.most} kg (${lb.least} and ${lb.most} lb)`);
+  }
+  const date = asDayPast(p.date);
   const repo = await getRepository();
   // One canonical weight per day: this replaces the day's entry rather than
   // appending, matching what the weight card does.

@@ -9,15 +9,13 @@ import type { Profile } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { todayISO } from "../features/diary";
-import { weightToDisplay, weightToKg, weightUnit } from "../features/units";
-import { MAX_WEIGHT_KG, MIN_WEIGHT_KG } from "./PlanFields";
+import { weighInLimits, weightToKg, weightUnit } from "../features/units";
 import { NumberField } from "./NumberField";
 
 export function WeighIn({ units, onLogged }: { units: Profile["units"]; onLogged: () => void }) {
   const [weight, setWeight] = useState<number | undefined>();
   const [refused, setRefused] = useState(false);
-  const least = Math.ceil(weightToDisplay(MIN_WEIGHT_KG, units));
-  const most = Math.floor(weightToDisplay(MAX_WEIGHT_KG, units));
+  const { least, most } = weighInLimits(units);
   const label = `Today's weight (${weightUnit(units)})`;
 
   const log = async () => {

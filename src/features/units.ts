@@ -41,6 +41,15 @@ export const weightToDisplay = (kg: number, u: Units) =>
 /** A display weight (in the user's units) → kg for storage. */
 export const weightToKg = (v: number, u: Units) => (u === "imperial" ? lbToKg(v) : v);
 
+/** The weights the app takes, wherever one is typed or another app sends one. */
+export const MIN_WEIGHT_KG = 25;
+export const MAX_WEIGHT_KG = 400;
+/** The same as whole numbers in the user's units, for a weigh-in. */
+export const weighInLimits = (u: Units) => ({
+  least: Math.ceil(weightToDisplay(MIN_WEIGHT_KG, u)),
+  most: Math.floor(weightToDisplay(MAX_WEIGHT_KG, u)),
+});
+
 /** cm → the display number in the user's units, rounded to a whole in/cm. */
 export const heightToDisplay = (cm: number, u: Units) =>
   u === "imperial" ? Math.round(cmToIn(cm)) : Math.round(cm);

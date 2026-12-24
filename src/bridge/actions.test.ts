@@ -909,7 +909,7 @@ describe("date validation (asDate)", () => {
   });
 
   it("still accepts a real date, including a leap day", async () => {
-    const res = (await call("logWater", { ml: 500, date: "2028-02-29" })) as { ml: number };
+    const res = (await call("logWater", { ml: 500, date: "2024-02-29" })) as { ml: number };
     expect(res.ml).toBe(500);
   });
 });
@@ -1003,6 +1003,36 @@ describe("logWeight", () => {
     await call("logWeight", { kg: 81, date: "2026-09-05" });
     expect(db.weights).toHaveLength(1);
     expect(db.weights[0]?.weightKg).toBe(81);
+  });
+});
+
+describe("a day that has not come (review H3)", () => {
+  it.each([
+    ["logWeight", { kg: 80 }, "date"],
+    ["logWater", { ml: 300 }, "date"],
+    ["logSleep", { bedTime: "23:30", wakeTime: "07:00" }, "wakeDate"],
+    ["logSymptom", { label: "Headache" }, "date"],
+    ["logWorkout", { calories: 200 }, "date"],
+  ])("%s says so and records nothing", async (name, params, field) => {
+    const tomorrow = iso(new Date(Date.now() + 86_400_000));
+    await expect(call(name, { ...params, [field]: tomorrow })).rejects.toThrow(`params.${field} is a day that has not come yet`);
+    expect([db.weights, db.water, db.sleep, db.symptoms, db.workouts].flat()).toEqual([]);
+    await call(name, { ...params, [field]: iso(new Date()) });
+  });
+  it("food can be put on one, as the diary lets a person plan", async () => {
+    await call("logFood", { name: "Soup", calories: 200, date: iso(new Date(Date.now() + 86_400_000)) });
+    expect(db.diary).toHaveLength(1);
+  });
+});
+
+describe("logWeight takes what the weigh-in box takes (review H3)", () => {
+  it.each([[{ kg: 24.9 }], [{ kg: 5 }], [{ kg: 401 }], [{ lb: 55 }], [{ lb: 882 }]])("not %j", async (params) => {
+    await expect(call("logWeight", params)).rejects.toThrow(/between 25 and 400 kg \(56 and 881 lb\)/);
+    expect(db.weights).toEqual([]);
+  });
+  it.each([[{ kg: 25 }], [{ kg: 400 }], [{ lb: 56 }], [{ lb: 881 }]])("but %j", async (params) => {
+    await call("logWeight", params);
+    expect(db.weights).toHaveLength(1);
   });
 });
 

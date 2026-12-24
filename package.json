@@ -1438,7 +1438,7 @@
             },
             "date": {
               "type": "string",
-              "description": "YYYY-MM-DD; defaults to today."
+              "description": "YYYY-MM-DD; defaults to today. Not a day that has not come."
             },
             "externalId": {
               "type": "string",
@@ -1610,7 +1610,7 @@
             },
             "date": {
               "type": "string",
-              "description": "YYYY-MM-DD; defaults to today."
+              "description": "YYYY-MM-DD; defaults to today. Not a day that has not come."
             }
           }
         },
@@ -1674,7 +1674,7 @@
             },
             "wakeDate": {
               "type": "string",
-              "description": "YYYY-MM-DD of the morning they woke up. NOT the date they went to bed. Defaults to today."
+              "description": "YYYY-MM-DD of the morning they woke up. NOT the date they went to bed. Defaults to today, and is never later."
             }
           },
           "required": [
@@ -1746,7 +1746,7 @@
             },
             "date": {
               "type": "string",
-              "description": "YYYY-MM-DD; defaults to today."
+              "description": "YYYY-MM-DD; defaults to today. Not a day that has not come."
             }
           },
           "required": [
@@ -1795,19 +1795,19 @@
           "properties": {
             "kg": {
               "type": "number",
-              "minimum": 1,
-              "maximum": 500,
+              "minimum": 25,
+              "maximum": 400,
               "description": "Kilograms. Pass this or lb."
             },
             "lb": {
               "type": "number",
-              "minimum": 1,
-              "maximum": 1100,
+              "minimum": 56,
+              "maximum": 881,
               "description": "Pounds. Pass this or kg."
             },
             "date": {
               "type": "string",
-              "description": "YYYY-MM-DD; defaults to today."
+              "description": "YYYY-MM-DD; defaults to today. Not a day that has not come."
             }
           }
         },
