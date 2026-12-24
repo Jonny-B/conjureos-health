@@ -12,39 +12,45 @@
  * told) and the returned in-memory plan stays authoritative for the session.
  */
 
-import type { AgeBand, Goals, Plan, PlanGoal, PlanTargets, Profile } from "../../types";
+import type { Goals, Plan, PlanGoal, PlanTargets, Profile, SafetyIntake } from "../../types";
 import { DEFAULT_PROFILE } from "../../types";
+import { changeAnswers, joinAnswers } from "../../data/mergeStores";
 import { getRepository } from "../../data/repository";
-import { persist } from "../../data/saveFailure";
-import { modeTracksFood } from "./model";
-import { recommendGoals } from "../goals";
+import { persist, sayNotSaved } from "../../data/saveFailure";
+import { loggingGoals } from "./display";
+import { modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
+import { deriveDirection, recommendGoals } from "../goals";
+import { requiresLoggingOnly } from "../safety/intakeGate";
 
-/** Body stats the wizard collects, reconciled into the Profile on commit. */
+/** The body stats the person changed in the wizard. One they left as it opened
+ *  is absent: another device may have changed it since. */
 export interface WizardBody {
   sex?: Profile["sex"];
   heightCm?: number;
   weightKg?: number;
-  goalWeightKg?: number;
-  /** Exact age (preferred); ageBand is the coarse fallback. */
+  /** The latest weigh-in, where the weight box was left at it. The plan is worked
+   *  out from it, and it never replaces a weight that was typed. */
+  weighedKg?: number;
+  /** Null when the person emptied it. */
+  goalWeightKg?: number | null;
   age?: number;
-  ageBand?: AgeBand;
   activityLevel?: Profile["activityLevel"];
-  direction?: Profile["direction"];
   units?: Profile["units"];
+  /** For a new plan: the same with every box as it read, changed here or not. */
+  shown?: WizardBody;
 }
-
-/** Coarse age bands → a representative age for Mifflin-based recompute later. */
-const AGE_FOR_BAND: Record<AgeBand, number> = {
-  under_18: 16,
-  "18_39": 28,
-  "40_59": 50,
-  "60_plus": 68,
-};
 
 /** Load the active plan, or null (Supabase throws → treated as no plan). */
 export async function loadPlan(): Promise<Plan | null> {
   const repo = await getRepository();
   return repo.getPlan().catch(() => null);
+}
+
+/** The same, with what other devices saved taken in first: for a change made to
+ *  a plan that was opened a while ago. */
+export async function latestPlan(): Promise<Plan | null> {
+  await (await getRepository()).refresh();
+  return loadPlan();
 }
 
 /**
@@ -83,25 +89,82 @@ export interface CommitResult {
   goals: Goals;
 }
 
+/** The weight a plan is worked out from. */
+const weightNow = (profile: Profile, b: WizardBody): number => b.weightKg ?? b.weighedKg ?? profile.weightKg;
+
 /**
- * Merge the wizard's body stats onto a profile (each field falls back to the
- * base when the wizard didn't collect it). Shared by plan creation and in-place
- * plan edits so both reconcile the profile identically. Storage stays metric —
- * the wizard's `PlanFields` already convert display→kg before we get here.
+ * Merge the body stats the person changed onto the stored profile. Shared by
+ * plan creation and in-place plan edits so both reconcile the profile
+ * identically. Storage stays metric — the wizard's `PlanFields` already convert
+ * display→kg before we get here.
  */
-export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
+function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
+  const { placeholderStats, ...known } = base;
+  const goalWeightKg = b.goalWeightKg === undefined ? base.goalWeightKg : (b.goalWeightKg ?? undefined);
+  // Body stats are the person's own once they have given a weight, or weighed in.
+  const unknown = placeholderStats && b.weightKg == null && b.weighedKg == null;
   return {
-    ...base,
+    ...known,
+    ...(unknown ? { placeholderStats } : {}),
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
-    weightKg: b.weightKg ?? base.weightKg,
-    goalWeightKg: b.goalWeightKg ?? base.goalWeightKg,
-    // Prefer the exact age; fall back to the age-band's representative age.
-    age: b.age ?? (b.ageBand ? AGE_FOR_BAND[b.ageBand] : base.age),
+    weightKg: placeholderStats ? weightNow(base, b) : (b.weightKg ?? base.weightKg),
+    goalWeightKg,
+    age: b.age ?? base.age,
     activityLevel: b.activityLevel ?? base.activityLevel,
-    direction: b.direction ?? base.direction,
+    direction: deriveDirection(unknown ? undefined : weightNow(base, b), goalWeightKg),
     units: b.units ?? base.units,
   };
+}
+
+/** A plan the safety check gates: a log, with no calorie target. */
+const withoutTarget = (): Pick<Plan, "mode" | "goals" | "targets"> => ({ mode: "logging_only", goals: loggingGoals(), targets: { dailyCalories: null } });
+
+/** What a wizard's save starts from. */
+export interface CommitContext {
+  currentProfile: Profile | null;
+  currentGoals: Goals;
+  /** The safety answers the wizard opened with, null for none. Absent: those in force. */
+  seen?: Partial<SafetyIntake> | null;
+}
+
+const blankProfile = (): Profile => ({ ...DEFAULT_PROFILE, placeholderStats: true });
+
+/** The profile as stored by now: another device may have changed it since the
+ *  screen that saves was opened, or since the last save here. */
+const storedProfile = async (otherwise: Profile | null): Promise<Profile> =>
+  (await (await getRepository()).getProfile().catch(() => null)) ?? otherwise ?? blankProfile();
+
+/** The profile to save with a new plan. None stored by now means everything was
+ *  deleted on another device since the wizard opened: its boxes are all there is. */
+async function profileWith(body: WizardBody, currentProfile: Profile | null): Promise<Profile> {
+  const stored = await (await getRepository()).getProfile().catch(() => currentProfile);
+  return stored || !body.shown ? mergeBodyIntoProfile(stored ?? currentProfile ?? blankProfile(), body) : mergeBodyIntoProfile(blankProfile(), body.shown);
+}
+
+/** The answers in force with those the person gave in the wizard. An age that
+ *  was typed is an answer, also when it is in the same band. */
+const answersGiven = (before: SafetyIntake | undefined, ctx: CommitContext, edited: SafetyIntake, body?: WizardBody): SafetyIntake =>
+  changeAnswers(before, ctx.seen === undefined ? (before ?? null) : ctx.seen, edited, Date.now(), body?.age != null ? ["ageBand"] : []);
+
+/** The plan and profile just saved, with the answers in force by now: a save takes
+ *  in what other devices saved. When one of those rules out the target the
+ *  review showed (`edited` does not), the person is told why there is none. */
+async function withAnswersNow(plan: Plan, profile: Profile, edited: SafetyIntake | undefined): Promise<{ plan: Plan; profile: Profile }> {
+  const safety = joinAnswers(safetyAnswers(plan, profile), safetyAnswers(await loadPlan(), await storedProfile(profile)));
+  if (!safety) return { plan, profile };
+  if (edited && !requiresLoggingOnly(edited) && requiresLoggingOnly(safety)) {
+    sayNotSaved("This plan has no calorie target, because of an answer you gave on another device. You can see your answers in Edit plan.");
+  }
+  return { plan: { ...plan, safety }, profile: { ...profile, safety } };
+}
+
+/** Keep the plan's safety answers with the profile, so that they outlive it.
+ *  Rejects when they could not be saved: the plan must not go before that. */
+export async function keepSafetyAnswers(): Promise<void> {
+  const repo = await getRepository();
+  const [plan, profile] = await Promise.all([repo.getPlan(), repo.getProfile()]);
+  if (plan?.safety) await repo.saveProfile({ ...(profile ?? blankProfile()), safety: safetyAnswers(plan, profile) });
 }
 
 /**
@@ -110,32 +173,31 @@ export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
  *    user never re-enters height/weight in settings), and
  *  - project the plan's targets into stored Goals (so the diary rings match even
  *    on code paths that read Goals directly).
+ * The safety answers go on both. When an answer from another device rules the
+ * calorie target out, the plan is saved without one.
  */
 export async function commitNewPlan(
-  plan: Plan,
-  ctx: { body?: WizardBody; currentProfile: Profile | null; currentGoals: Goals },
+  created: Plan,
+  ctx: CommitContext & { body?: WizardBody },
 ): Promise<CommitResult> {
   const repo = await getRepository();
+  const before = safetyAnswers(await loadPlan(), await storedProfile(ctx.currentProfile));
+  const safety = answersGiven(before, ctx, created.safety, ctx.body);
+  const plan: Plan = { ...created, safety, ...(created.mode !== "logging_only" && requiresLoggingOnly(safety) ? withoutTarget() : {}) };
   await persist("your plan", repo.savePlan(plan));
 
-  let profile = ctx.currentProfile;
-  const b = ctx.body;
-  if (b && (b.heightCm != null || b.weightKg != null || b.sex != null || b.age != null)) {
-    profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, b);
-  }
   // ALWAYS persist a profile once a plan exists — never leave store.json.profile
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const finalProfile: Profile = profile ?? { ...DEFAULT_PROFILE };
-  await persist("your profile", repo.saveProfile(finalProfile));
-  profile = finalProfile;
+  const profile: Profile = { ...(await profileWith(ctx.body ?? {}, ctx.currentProfile)), safety };
+  await persist("your profile", repo.saveProfile(profile));
 
   const goals = targetsToGoals(plan, ctx.currentGoals);
   if (plan.targets?.dailyCalories != null) {
     await persist("your daily targets", repo.saveGoals(goals));
   }
-  return { plan, profile, goals };
+  return { ...(await withAnswersNow(plan, profile, created.safety)), goals };
 }
 
 /** The plan fields an edit may change. Deliberately excludes `id`, and a
@@ -149,6 +211,7 @@ export interface PlanPatch {
   startDate?: string;
   endDate?: string;
   durationWeeks?: number;
+  safety?: Plan["safety"];
 }
 
 const PLAN_ARCHIVE_PATH = "plan-archive.json";
@@ -234,35 +297,41 @@ export function decidePlanEdit(plan: Plan, next: PlanEditAnswers): PlanEditDecis
  * The recompute is the fix for the old cog behaviour, where editing goal weight
  * only moved `profile.direction` and never touched the calorie target, so the
  * diary ring never changed. Targets only recompute when the mode tracks food; a
- * plan that doesn't (logging-only, or a legacy get-fit one) keeps whatever
- * (null) target it had.
+ * legacy get-fit plan keeps whatever (null) target it had. A plan the safety
+ * check gates gets no target and the built-in goals, whatever it stored: older
+ * versions had the AI write those (bug hunt D8 H4).
  */
 export async function modifyPlanInPlace(
   plan: Plan,
   body: WizardBody,
-  patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number },
-  ctx: { currentProfile: Profile | null; currentGoals: Goals },
+  patch: Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "safety">,
+  ctx: CommitContext,
 ): Promise<CommitResult> {
-  const profile = mergeBodyIntoProfile(ctx.currentProfile ?? DEFAULT_PROFILE, body);
+  const current = await storedProfile(ctx.currentProfile);
+  const before = safetyAnswers(plan, current);
+  const safety = patch.safety ? answersGiven(before, ctx, patch.safety, body) : before;
+  const profile: Profile = { ...mergeBodyIntoProfile(current, body), ...(safety ? { safety } : {}) };
   const repo = await getRepository();
   await persist("your profile", repo.saveProfile(profile));
 
-  const targets: PlanTargets = modeTracksFood(plan.mode)
-    ? goalsToTargets(recommendGoals(profile))
-    : plan.targets ?? { dailyCalories: null };
+  const gated = !planTracksCalories(plan, profile);
+  const targets: PlanTargets = gated
+    ? { dailyCalories: null }
+    : modeTracksFood(plan.mode)
+      ? goalsToTargets(recommendGoals({ ...profile, weightKg: weightNow(profile, body) }))
+      : plan.targets ?? { dailyCalories: null };
 
-  // Patch intentionally omits goals / mode → updatePlan's spread preserves
-  // them, along with a legacy plan's program.
+  // Goals and mode are patched only for a gated plan; otherwise updatePlan's
+  // spread preserves them, along with a legacy plan's program.
   const { plan: next, goals } = await updatePlan(
     plan,
-    { targets, ...patch },
+    {
+      targets,
+      ...patch,
+      ...(safety ? { safety } : {}),
+      ...(gated ? { mode: "logging_only" as const, goals: loggingGoals() } : {}),
+    },
     { currentGoals: ctx.currentGoals },
   );
-  return { plan: next, profile, goals };
-}
-
-/** Drop the active plan. */
-export async function clearPlan(): Promise<void> {
-  const repo = await getRepository();
-  await persist("that change to your plan", repo.clearPlan());
+  return { ...(await withAnswersNow(next, profile, patch.safety)), goals };
 }

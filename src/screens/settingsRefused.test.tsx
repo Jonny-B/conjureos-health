@@ -53,7 +53,7 @@ const privacy = () => host.querySelector(".privacy-block")?.textContent ?? "";
 
 describe("Settings shows a refusal", () => {
   it("says so, and still offers Review and agree", async () => {
-    files[AI_CONSENT_PATH] = JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 4 });
+    files[AI_CONSENT_PATH] = JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 5 });
     await open();
     expect(privacy()).toContain("You chose not to share with AI.");
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Review and agree")).toBe(true);

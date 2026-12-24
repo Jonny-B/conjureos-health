@@ -81,11 +81,11 @@ const KNOWN: FoodItem = {
   servingSize: "1 bar",
 };
 const lookupBarcode = vi.fn<(code: string) => Promise<FoodItem | null>>();
-const rememberCorrection = vi.fn<(code: string, food: FoodItem) => Promise<void>>();
+const rememberCorrection = vi.fn<(wrong: FoodItem, food: FoodItem) => Promise<FoodItem>>();
 vi.mock("../features/foods/foodSearch", async (orig) => ({
   ...(await orig<typeof import("../features/foods/foodSearch")>()),
   lookupBarcode: (code: string) => lookupBarcode(code),
-  rememberCorrection: (code: string, food: FoodItem) => rememberCorrection(code, food),
+  rememberCorrection: (wrong: FoodItem, food: FoodItem) => rememberCorrection(wrong, food),
 }));
 // Sending a reviewed food in to the shared food database.
 const contribute = vi.fn();
@@ -118,7 +118,7 @@ beforeEach(async () => {
   lookupBarcode.mockReset();
   lookupBarcode.mockImplementation(async () => null);
   rememberCorrection.mockReset();
-  rememberCorrection.mockImplementation(async () => {});
+  rememberCorrection.mockImplementation(async (_wrong, food) => food);
   contribute.mockReset();
   contribute.mockImplementation(async () => ({ ok: true }));
   for (const k of Object.keys(files)) delete files[k];
@@ -396,11 +396,13 @@ describe("wizard step 2 says what goes to the AI", () => {
     expectCopyRules(intro());
   });
 
-  it("says the safety check's answers stay in the app", async () => {
+  it("says where the safety check's answers go, and what the AI is told of them", async () => {
     await stepTwo();
     const line = [...container.querySelectorAll("p")].find((p) => p.textContent?.startsWith("These answers"));
     expect(line?.textContent).toBe(
-      "These answers stay in this app. They decide the kind of plan, and only the kind of plan goes to the AI.",
+      "These answers decide the kind of plan. They are kept with your profile in your ConjureOS account, " +
+        "and making a plan never sends them to an AI. If one of them applies, Ask Health and Find patterns " +
+        "tell the AI that one does, but not which.",
     );
   });
 
@@ -410,6 +412,6 @@ describe("wizard step 2 says what goes to the AI", () => {
     act(() => pregnant.click());
     await settle();
     expect(intro()).not.toMatch(/age, sex|height|weight/);
-    expect(intro()).toContain("None of these answers go to the AI");
+    expect(intro()).toContain("This kind of plan is made in this app, so making it sends nothing to an AI.");
   });
 });

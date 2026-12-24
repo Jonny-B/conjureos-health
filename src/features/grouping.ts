@@ -10,6 +10,7 @@
 
 import type { DiaryEntry, FoodItem } from "../types";
 import { newId } from "../data/id";
+import { shorten } from "./shorten";
 
 /** Longest a grouped name may be. Past this it stops being a label and starts
  *  being a list, which is the thing grouping was meant to avoid. */
@@ -28,16 +29,16 @@ export function suggestGroupName(items: FoodItem[]): string {
   if (items.length === 0) return "";
   const sorted = [...items].sort((a, b) => b.perServing.calories - a.perServing.calories);
   const head = sorted[0]!.name.trim();
-  if (sorted.length === 1) return head.slice(0, GROUP_NAME_MAX);
+  if (sorted.length === 1) return shorten(head, GROUP_NAME_MAX);
 
   const second = sorted[1]!.name.trim().toLowerCase();
   const withTwo = `${head} with ${second}`;
   if (sorted.length === 2) {
-    return withTwo.length <= GROUP_NAME_MAX ? withTwo : head.slice(0, GROUP_NAME_MAX);
+    return withTwo.length <= GROUP_NAME_MAX ? withTwo : shorten(head, GROUP_NAME_MAX);
   }
 
   const more = `${head} +${sorted.length - 1} more`;
-  return more.length <= GROUP_NAME_MAX ? more : head.slice(0, GROUP_NAME_MAX);
+  return more.length <= GROUP_NAME_MAX ? more : shorten(head, GROUP_NAME_MAX);
 }
 
 /**
@@ -58,7 +59,7 @@ export function groupItems(items: FoodItem[], name?: string): FoodItem | null {
     }),
     { calories: 0, protein: 0, carbs: 0, fat: 0 },
   );
-  const label = (name ?? "").trim().slice(0, GROUP_NAME_MAX) || suggestGroupName(items);
+  const label = shorten(name ?? "", GROUP_NAME_MAX) || suggestGroupName(items);
   return {
     id: newId(),
     source: "custom",
@@ -104,7 +105,7 @@ export function groupEntries(entries: DiaryEntry[], name?: string): FoodItem | n
   );
 
   const foods = entries.map((e) => e.food);
-  const label = (name ?? "").trim().slice(0, GROUP_NAME_MAX) || suggestGroupName(foods);
+  const label = shorten(name ?? "", GROUP_NAME_MAX) || suggestGroupName(foods);
   const allEstimated = entries.every((e) => e.food.provenance?.sourceTag === "ai_estimate");
 
   const food: FoodItem = {

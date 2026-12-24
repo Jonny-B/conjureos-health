@@ -76,22 +76,30 @@ interface OffProduct {
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-/** Map one OFF product to a FoodItem, preferring per-serving over per-100g. */
+/** The most calories one serving can carry before the field is a mistake. The
+ *  same limit health-foods-db uses. */
+const MAX_KCAL = 2000;
+
+/** Map one OFF product to a FoodItem, preferring per-serving over per-100g.
+ *  Null without a believable calorie figure: showing 0 would be a guess, and a
+ *  miss offers the package photo instead. */
 function toFoodItem(p: OffProduct): FoodItem | null {
   const name = (p.product_name ?? "").trim();
   if (!name) return null;
   const n = p.nutriments ?? {};
   const hasServing = n["energy-kcal_serving"] !== undefined;
+  const kcal = hasServing ? n["energy-kcal_serving"] : n["energy-kcal_100g"];
+  if (typeof kcal !== "number" || !(kcal >= 0 && kcal <= MAX_KCAL)) return null;
 
   const perServing: Macros = hasServing
     ? {
-        calories: Math.round(num(n["energy-kcal_serving"])),
+        calories: Math.round(kcal),
         protein: Math.round(num(n["proteins_serving"])),
         carbs: Math.round(num(n["carbohydrates_serving"])),
         fat: Math.round(num(n["fat_serving"])),
       }
     : {
-        calories: Math.round(num(n["energy-kcal_100g"])),
+        calories: Math.round(kcal),
         protein: Math.round(num(n["proteins_100g"])),
         carbs: Math.round(num(n["carbohydrates_100g"])),
         fat: Math.round(num(n["fat_100g"])),
@@ -131,8 +139,9 @@ const round1 = (v: unknown): number | undefined =>
 const mg = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1000) : undefined;
 
-/** Look up a barcode directly in Open Food Facts. Returns null for a miss,
- *  a non-OK response, or a network failure — never throws. */
+/** Look up a barcode directly in Open Food Facts. Null when it answered and
+ *  does not know the product (or has no calories for it); throws when it did
+ *  not answer. */
 export async function lookupBarcode(
   barcode: string,
   signal?: AbortSignal,
@@ -140,13 +149,13 @@ export async function lookupBarcode(
   const code = barcode.replace(/\D/g, "");
   if (!code) return null;
   const url = `${BASE}/api/v2/product/${encodeURIComponent(code)}.json`;
-  let resp: Response;
-  try {
-    resp = await fetch(url, { signal, headers: { "User-Agent": UA } });
-  } catch {
-    return null;
-  }
-  if (!resp.ok) return null;
+  const resp = await fetch(url, {
+    signal: withTimeout(signal, SEARCH_TIMEOUT_MS),
+    headers: { "User-Agent": UA },
+  });
+  // 404 is how it says "no such product".
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw new ProviderUnavailableError("openfoodfacts", resp.status);
   const json = (await resp.json()) as { status?: number; product?: OffProduct };
   if (json.status !== 1 || !json.product) return null;
   return toFoodItem({ ...json.product, code });

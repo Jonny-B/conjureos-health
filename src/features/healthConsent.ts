@@ -20,7 +20,7 @@
  * agreement to old wording is not agreement to new wording.
  */
 
-import { readJson, writeJsonOrThrow } from "../bridge/vfs";
+import { readJson, vfs, writeJsonOrThrow } from "../bridge/vfs";
 import { removeNutritionSummary } from "./sharedSummary";
 
 /**
@@ -119,9 +119,36 @@ export async function loadHealthConsent(): Promise<boolean> {
 
 /** Reads the file and changes nothing. */
 async function readAgreement(): Promise<boolean> {
-  const stored = await readJson<HealthConsent | null>(PATH, null).catch(() => null);
-  return !!stored && stored.version === HEALTH_CONSENT_VERSION && typeof stored.acceptedAt === "string";
+  return isCurrent(await readJson<HealthConsent | null>(PATH, null).catch(() => null));
 }
+
+const isCurrent = (stored: HealthConsent | null | undefined): stored is HealthConsent =>
+  !!stored && stored.version === HEALTH_CONSENT_VERSION && typeof stored.acceptedAt === "string";
+
+let onAgreed = (): void => {};
+
+/**
+ * For the store (data/mockRepository.ts): whether it may be sent to the account
+ * and take in what other devices sent. The file is read each time, so a
+ * withdrawal on another device stops this one as soon as it arrives. A file
+ * that cannot be read ends no agreement and gives none: it is asked again at the
+ * next look.
+ */
+export const storeAgreement = {
+  async holds(): Promise<boolean> {
+    if (session === "withdrawn") return false;
+    const stored = await vfs.read(PATH).then(
+      (text) => JSON.parse(text) as HealthConsent | null,
+      () => undefined,
+    ).catch(() => undefined);
+    // Asked again: the person can decide while the file is read.
+    const now = session as SessionConsent;
+    return now === "granted" ? stored !== null : now !== "withdrawn" && isCurrent(stored);
+  },
+  onGiven(fn: () => void): void {
+    onAgreed = fn;
+  },
+};
 
 /**
  * Record an agreement. Returns false when it could not be written; the caller
@@ -133,6 +160,7 @@ export async function recordHealthConsent(): Promise<boolean> {
   decisions++;
   try {
     await writeJsonOrThrow(PATH, { acceptedAt: new Date().toISOString(), version: HEALTH_CONSENT_VERSION });
+    onAgreed();
     return true;
   } catch {
     return false;

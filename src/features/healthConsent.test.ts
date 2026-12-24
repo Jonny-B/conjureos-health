@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const files = new Map<string, string>();
 let failWrites = false;
+let failReads = false;
 /** While set, every write waits for it, as an OPFS write waits for close(). */
 let heldWrites: Promise<void> | null = null;
 
@@ -15,12 +16,20 @@ vi.mock("../bridge/vfs", () => ({
       return fallback;
     }
   },
+  removeFile: async (path: string) => void files.delete(path),
   writeJsonOrThrow: async (path: string, value: unknown): Promise<void> => {
     if (heldWrites) await heldWrites;
     if (failWrites) throw new Error("vfs down");
     files.set(path, JSON.stringify(value));
   },
-  vfs: { rm: async (path: string): Promise<void> => void files.delete(path) },
+  vfs: {
+    rm: async (path: string): Promise<void> => void files.delete(path),
+    read: async (path: string): Promise<string> => {
+      const raw = files.get(path);
+      if (failReads || raw === undefined) throw new Error(`cannot read ${path}`);
+      return raw;
+    },
+  },
 }));
 
 import {
@@ -35,6 +44,7 @@ import { CONSENT_BODY } from "./healthConsentCopy";
 beforeEach(() => {
   files.clear();
   failWrites = false;
+  failReads = false;
   heldWrites = null;
 });
 
@@ -221,5 +231,66 @@ describe("the gate's wording", () => {
 
   it("stays on the version agreements were given under", () => {
     expect(HEALTH_CONSENT_VERSION).toBe(1);
+  });
+});
+
+/** What the store asks before it exchanges anything with the account (bug hunt D8, merge review M2). */
+describe("whether the store may be sent, and take in what others sent", () => {
+  const HEALTH = "health-consent.json";
+  const agreed = JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: HEALTH_CONSENT_VERSION });
+
+  it("only with an agreement to this wording that can be read, before the gate has read any", async () => {
+    const { storeAgreement } = await freshSession();
+    expect(await storeAgreement.holds()).toBe(false);
+    for (const other of ["null", "{not json", JSON.stringify({ acceptedAt: "2026-01-01T00:00:00Z", version: 0 })]) {
+      files.set(HEALTH, other);
+      expect(await storeAgreement.holds(), other).toBe(false);
+    }
+    files.set(HEALTH, agreed);
+    failReads = true;
+    expect(await storeAgreement.holds()).toBe(false);
+    failReads = false;
+    expect(await storeAgreement.holds()).toBe(true);
+  });
+
+  it("not once it was withdrawn on another device, but still when the file cannot be read for a moment", async () => {
+    files.set(HEALTH, agreed);
+    const c = await freshSession();
+    await c.loadHealthConsent();
+    failReads = true;
+    expect(await c.storeAgreement.holds()).toBe(true);
+    failReads = false;
+    files.set(HEALTH, "null");
+    expect(await c.storeAgreement.holds()).toBe(false);
+    // Agreed to again there.
+    files.set(HEALTH, agreed);
+    expect(await c.storeAgreement.holds()).toBe(true);
+  });
+
+  it("not after a withdrawal here, whatever the file says, and the store hears when it is given again", async () => {
+    const c = await freshSession();
+    const heard = vi.fn(() => void expect(files.get(HEALTH)).toContain("acceptedAt"));
+    c.storeAgreement.onGiven(heard);
+    await c.recordHealthConsent();
+    expect(heard).toHaveBeenCalledTimes(1);
+    failWrites = true;
+    await c.withdrawHealthConsent();
+    expect(files.get(HEALTH)).toContain("acceptedAt");
+    expect(await c.storeAgreement.holds()).toBe(false);
+    await c.recordHealthConsent();
+    expect(await c.storeAgreement.holds()).toBe(true);
+    failWrites = false;
+    await c.withdrawHealthConsent();
+    await c.recordHealthConsent();
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("not when it is withdrawn while the file is read", async () => {
+    files.set(HEALTH, agreed);
+    const c = await freshSession();
+    await c.loadHealthConsent();
+    const asked = c.storeAgreement.holds();
+    void c.withdrawHealthConsent();
+    expect(await asked).toBe(false);
   });
 });

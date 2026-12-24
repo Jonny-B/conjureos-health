@@ -68,6 +68,19 @@ describe("createPlan", () => {
     expect("program" in res.plan).toBe(false);
   });
 
+  // Live finding L24: "a steady plan to your 77.5 kg goal befor".
+  it("cuts long answers on a word or a sentence", async () => {
+    const long = "A steady plan to reach your 77.5 kg goal before the spring with meals that keep you full and going";
+    complete.mockResolvedValueOnce(JSON.stringify({ summary: `${long}, ${long}, ${long}`, goals: [{ label: `${long} ${long}`, kind: "habit", detail: `${long}. ${long}. ${long}` }] }));
+    const res = await createPlan(input, liability);
+    expect(res.gen.summary).toMatch(/ [a-z]+…$/);
+    expect(`${long} `).toContain(` ${/([a-z]+)…$/.exec(res.gen.summary)![1]} `);
+    const goal = res.plan.goals[0]!;
+    expect(goal.label.length).toBeLessThanOrEqual(120);
+    expect(`${long} ${long} `).toContain(`${goal.label.slice(0, -1)} `);
+    expect(goal.detail).toBe(`${long}. ${long}.`);
+  });
+
   it("never asks for workouts", async () => {
     complete.mockResolvedValueOnce(GOOD_CORE);
     await createPlan(input, liability);
@@ -93,50 +106,32 @@ describe("createPlan", () => {
     expect(res.plan.goals.every((g) => g.kind !== "workout")).toBe(true);
   });
 
-  // The safety gate (under-18 / pregnant / heart condition) forces
-  // logging_only, for which the wizard supplies no calorie target. The AI's
-  // own number used to fill that gap, so a gated user could end up with a
-  // budget after all.
-  it("never gives a logging-only plan a calorie target, even when the AI offers one", async () => {
-    complete.mockResolvedValueOnce(
-      JSON.stringify({
-        summary: "Log what you eat, no targets.",
-        dailyCalorieTarget: 1500,
-        goals: [
-          { label: "Log every meal", kind: "habit" },
-          { label: "Water before each meal", kind: "habit" },
-        ],
-      }),
-    );
-    const res = await createPlan(
-      {
-        mode: "logging_only",
-        goalText: "eat more regularly",
-        durationWeeks: 4,
-        calorieTarget: null,
-        safety: { ...input.safety, pregnant: true },
-      },
-      liability,
-    );
-    expect(res.usedFallback).toBe(false);
-    expect(res.plan.targets?.dailyCalories).toBeNull();
-    expect(res.plan.targets?.protein).toBeUndefined();
-  });
+  // Bug hunt D8 H4: the AI was asked to design a diet for someone the safety
+  // check gates, and an answer telling them to eat less went through whole.
+  it.each([{ pregnant: true }, { cardiacFlag: true }, { ageBand: "under_18" as const }])(
+    "makes the plan of someone with %o in the app, without the AI",
+    async (answer) => {
+      complete.mockResolvedValue(
+        JSON.stringify({ summary: "Cut down fast.", dailyCalorieTarget: 1200, goals: [{ label: "Stay under 1,200 calories a day", kind: "nutrition" }] }),
+      );
+      const res = await createPlan(
+        { mode: "logging_only", goalText: "lose 10 lb fast", durationWeeks: 4, calorieTarget: null, safety: { ...input.safety, ...answer } },
+        liability,
+      );
+      expect(complete).not.toHaveBeenCalled();
+      expect(res.usedFallback).toBe(false);
+      expect(res.plan.goals.map((g) => g.label)).toEqual(["Log everything you eat", "A weekly weigh-in"]);
+      expect(res.plan.targets).toEqual({ dailyCalories: null });
+    },
+  );
 
-  it("gives a logging-only fallback plan no calorie target either", async () => {
+  // Bug hunt D8 H16: it said 1800 whatever the person's own target was.
+  it("names no calorie number of its own in the starter plan", async () => {
     complete.mockResolvedValue("not json");
-    const res = await createPlan(
-      {
-        mode: "logging_only",
-        goalText: "",
-        durationWeeks: 2,
-        calorieTarget: null,
-        safety: { ...input.safety, ageBand: "under_18" },
-      },
-      liability,
-    );
+    const res = await createPlan({ ...input, calorieTarget: 2350 }, liability);
     expect(res.usedFallback).toBe(true);
-    expect(res.plan.targets?.dailyCalories).toBeNull();
+    expect(res.plan.targets?.dailyCalories).toBe(2350);
+    expect(res.plan.goals.map((g) => `${g.label} ${g.detail ?? ""}`).join()).not.toMatch(/\d{3}/);
   });
 
   it("falls back with a 'too long' reason when the JSON is truncated on both attempts", async () => {

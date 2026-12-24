@@ -78,6 +78,9 @@ export interface FoodItem {
   barcode?: string;
   /** Nutrition for exactly one `servingSize`. */
   perServing: Macros;
+  /** The source gives no calories and too little to work them out, so
+   *  `perServing.calories` is not a figure. Shown in a search, never logged. */
+  caloriesUnknown?: true;
   micros?: Micros;
   /** Human label for one serving, e.g. "1 cup (240 g)" or "100 g". */
   servingSize: string;
@@ -245,6 +248,12 @@ export interface Profile {
   goalWeightKg?: number;
   /** Display unit preference. Storage is always metric. */
   units: "metric" | "imperial";
+  /** Set while the numbers above are the defaults rather than the person's own:
+   *  they chose units, or got a plan that asks for no height or weight. */
+  placeholderStats?: true;
+  /** The latest safety check answers, kept here as well as on the plan so that
+   *  they outlive it (features/plan/model.ts, `safetyAnswers`). */
+  safety?: SafetyIntake;
   /** Guided-setup progress. Absent ⇒ setup never started. Additive; rides
    *  saveProfile, so it works on both the mock and Supabase backends. */
   setup?: ProfileSetup;
@@ -313,6 +322,10 @@ export const DEFAULT_PROFILE: Profile = {
   units: "metric",
 };
 
+/** The safety check answers are kept with the profile when their plan goes. Not
+ *  so in Conjure Fitness, and data/mergeStores.ts is the same file there. */
+export const SAFETY_OUTLIVES_PLAN = true;
+
 // ── Weight (scaffolded slice) ────────────────────────────────────────
 
 /** One weigh-in. At most one per calendar day — a second write for the same
@@ -353,6 +366,17 @@ export interface SafetyIntake {
   cardiacFlag: boolean;
   /** Self-reported baseline, reuses the profile scale. */
   activityLevel: ActivityLevel;
+  /** When these answers were given. Absent on a plan from before this was kept,
+   *  whose `createdAt` says it. */
+  answeredAt?: string;
+  /** When each of them was given, by question (data/mergeStores.ts, `repliesTo`),
+   *  so that an answer is changed only by a later one to the same question.
+   *  A question that is not here was never answered: its box was left alone. */
+  times?: Record<string, string>;
+  /** The age on the profile was typed by the person, and the sex picked by
+   *  them. Older versions filled both in and kept no word of it. */
+  ageGiven?: true;
+  sexGiven?: true;
 }
 
 /**

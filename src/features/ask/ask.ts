@@ -15,7 +15,7 @@
 import { aiErrorMessage, isAiAvailable, type ChatMessage } from "../../bridge/ai";
 import { readJson, writeJson } from "../../bridge/vfs";
 import { getRepository } from "../../data/repository";
-import { daySnapshot, recentSnapshots, renderDayForPrompt, renderRecentForPrompt } from "../dataApi";
+import { daySnapshot, effectiveTargets, recentSnapshots, renderDayForPrompt, renderRecentForPrompt } from "../dataApi";
 import { currentAiAgreement, hasAiJournalConsent } from "../aiConsent";
 import { completeUnderAgreement, isAiNotAgreed, takeAiTicket } from "../aiGate";
 import { healthConsentGeneration, healthConsentGranted } from "../healthConsent";
@@ -130,6 +130,9 @@ LIMITS
   what is general and safely known, then say plainly that it is worth checking with a doctor or dietitian.
 - Never suggest a calorie target below what the app already set, and never encourage restriction,
   purging, fasting as weight control, or "earning" food with exercise.
+- If they write about hurting themselves or not wanting to live, leave food aside: say you are glad they
+  told you, and ask them to call or text a crisis line now (988 in the US), their local emergency number
+  if they are in danger, or someone they trust.
 - You cannot change the user's plan, targets or diary. If asked, say that is done in the Plan tab.`;
 
 /**
@@ -141,6 +144,16 @@ const PATTERNS_SCOPE = `THIS CONVERSATION
 - The user shared their journal for a range of dates in their first message here. That range is all you
   have. You were not given today's diary or their targets, so the SCOPE lines about today do not apply.
 - Answer from that range. If a question needs today's diary, say it is best asked from the home screen.`;
+
+/**
+ * Said instead of a goal for someone with no calorie target, plan or not. Only
+ * the safety check takes it away (features/plan/model.ts, `planTracksCalories`),
+ * and the goal on their profile is from before it.
+ */
+const NO_TARGET_NOTE =
+  "This user has no calorie target. The app sets none for them, because their safety check says they are " +
+  "under 18, pregnant or recently postpartum, or have a heart condition. Do not suggest losing weight, a " +
+  "calorie limit or a target weight. For how much they should eat, point them to their doctor.";
 
 /**
  * Everything Ask Health should already know before the user says a word.
@@ -177,8 +190,9 @@ async function askContext(): Promise<string> {
     const profile = await repo.getProfile().catch(() => null);
     const units = profile?.units ?? "metric";
 
-    const [today, recent] = await Promise.all([
+    const [today, weights, recent] = await Promise.all([
       daySnapshot(),
+      repo.listWeights().catch(() => []),
       // Yesterday and the day before. Enough for "am I usually short on
       // protein" without turning every question into a week's audit.
       recentSnapshots(3).then((d) => d.slice(0, -1)),
@@ -187,12 +201,17 @@ async function askContext(): Promise<string> {
     const parts = [`TODAY\n${renderDayForPrompt(today, units)}`];
 
     const bio: string[] = [];
-    if (profile?.weightKg) bio.push(`Weight: ${fmtWeight(profile.weightKg, units)}.`);
-    if (profile?.direction) {
+    // The newest weigh-in; the profile's weight is from when the plan was made.
+    const stats = profile?.placeholderStats ? null : profile;
+    const weightKg = weights[0]?.weightKg ?? stats?.weightKg;
+    if (weightKg) bio.push(`Weight: ${fmtWeight(weightKg, units)}.`);
+    if (!today.tracksCalories) {
+      bio.push(NO_TARGET_NOTE);
+    } else if (stats?.direction) {
       const dir =
-        profile.direction === "lose"
+        stats.direction === "lose"
           ? "losing weight"
-          : profile.direction === "gain"
+          : stats.direction === "gain"
             ? "gaining weight"
             : "maintaining";
       bio.push(`Goal: ${dir}.`);
@@ -339,8 +358,14 @@ export async function askHealth(
   }
 
   // A "Find patterns" run carries its own range in its opening question, and
-  // nothing else: no today, no 2 days before.
-  const ctx = from.kind === "patterns" ? "" : await askContext();
+  // of the person only that they have no calorie target, when they have none:
+  // no today, no 2 days before.
+  const ctx =
+    from.kind === "ask"
+      ? await askContext()
+      : (await effectiveTargets().catch(() => null))?.tracksCalories === false
+        ? NO_TARGET_NOTE
+        : "";
   // Reading today takes several reads, and a withdrawal can land during any
   // of them, here or on another device. So the ticket goes to the gate, which
   // checks the agreement again after the last of them, with nothing awaited
@@ -352,12 +377,11 @@ export async function askHealth(
     ),
     { role: "user", content: q },
   ];
-  const system =
-    from.kind === "patterns"
-      ? `${SYSTEM}\n\n${PATTERNS_SCOPE}`
-      : ctx
-        ? `${SYSTEM}\n\nABOUT THIS USER\n${ctx}`
-        : SYSTEM;
+  const system = [
+    SYSTEM,
+    ...(from.kind === "patterns" ? [PATTERNS_SCOPE] : []),
+    ...(ctx ? [`ABOUT THIS USER\n${ctx}`] : []),
+  ].join("\n\n");
 
   try {
     const reply = await completeUnderAgreement(

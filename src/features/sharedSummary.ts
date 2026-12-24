@@ -14,7 +14,7 @@
  * calorie target gets no target and no "remaining" here either.
  *
  * Rewritten by App after startup and after every change, so it is only as
- * fresh as the last time the app ran — `updatedAt` says when that was.
+ * fresh as the last time the app ran — `updatedAt` says when it last changed.
  *
  * ConjureOS Chat sends what it reads here to an AI, and this app's code does
  * not run when it does, so the file is the one thing that can be withheld
@@ -25,7 +25,7 @@
 
 import type { MealType, Profile } from "../types";
 import { getRepository } from "../data/repository";
-import { vfs, writeJson } from "../bridge/vfs";
+import { readJson, removeFile, vfs, writeJson } from "../bridge/vfs";
 import { recentSnapshots } from "./dataApi";
 import { takeAiTicket, ticketHolds } from "./aiGate";
 
@@ -120,6 +120,26 @@ let removals = 0;
 /** The write last posted, so a removal runs after it rather than racing it. */
 let writing: Promise<void> = Promise.resolve();
 
+/** Only what has changed: two devices open side by side would otherwise trade
+ *  one file that differs in `updatedAt` alone, each leaving a copy of the other's. */
+async function writeSummary(summary: NutritionSummary): Promise<void> {
+  const held = await readJson<NutritionSummary | null>(SUMMARY_PATH, null);
+  if (!held || JSON.stringify({ ...held, updatedAt: "" }) !== JSON.stringify({ ...summary, updatedAt: "" }))
+    await writeJson(SUMMARY_PATH, summary);
+  await removeCopies();
+}
+
+/** The copies ConjureOS keeps when two devices write one file: this one is
+ *  rebuilt from the store, so nothing in them is wanted. */
+async function removeCopies(): Promise<boolean> {
+  try {
+    const names = (await vfs.ls("")).filter((n) => n.startsWith(`${SUMMARY_PATH}.conflict`));
+    return (await Promise.allSettled(names.map((n) => removeFile(n)))).every((r) => r.status === "fulfilled");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Rewrite the summary, under the AI agreement only. With none in force, any
  * summary an earlier version left is removed instead, so it cannot outlive the
@@ -136,7 +156,7 @@ export async function writeNutritionSummary(): Promise<void> {
     if (!(await ticketHolds(ticket))) return void (await removeNutritionSummary());
     // A withdrawal or a reset that landed while it was built took the summary away.
     if (since !== removals) return;
-    writing = writeJson(SUMMARY_PATH, summary);
+    writing = writeSummary(summary);
     await writing;
   } catch {
     /* the next change rewrites it */
@@ -144,21 +164,24 @@ export async function writeNutritionSummary(): Promise<void> {
 }
 
 /**
- * Take the summary away. Removes the file; a host that cannot remove one gets
- * `null` written over it, which holds nothing. Never throws.
+ * Take the summary away, and any copies of it. Removes the file; a host that cannot remove one gets
+ * `null` written over it, which holds nothing. Never throws; returns whether
+ * it is gone.
  */
-export async function removeNutritionSummary(): Promise<void> {
+export async function removeNutritionSummary(): Promise<boolean> {
   removals++;
   await writing.catch(() => {});
+  const copiesGone = await removeCopies();
   try {
-    await vfs.rm(SUMMARY_PATH);
-    return;
+    await removeFile(SUMMARY_PATH);
+    return copiesGone;
   } catch {
     /* fall back to emptying it */
   }
   try {
     await vfs.write(SUMMARY_PATH, "null");
+    return copiesGone;
   } catch {
-    /* nothing more to do */
+    return false;
   }
 }

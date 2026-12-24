@@ -70,18 +70,31 @@ describe("the food estimates are named for who asks for them", () => {
   });
 });
 
-describe("the plan line says what the safety check does and does not send", () => {
-  it("names the kind of plan, and what picks it", async () => {
+describe("the lines say what the safety check does and does not send", () => {
+  it("says a plan the safety check picks sends nothing", async () => {
     const { DISCLOSURE_SENDS } = await import("../features/aiConsent");
     const line = DISCLOSURE_SENDS.find((l) => l.startsWith("Building a plan:"))!;
-    expect(line).toContain("the kind of plan");
-    expect(line).toContain("pregnant or recently postpartum, or with a heart condition");
+    expect(line).toContain("the plan is made in this app and nothing is sent");
     expectCopyRules(line);
   });
 
   it("says the safety answers themselves are not sent", async () => {
     const { DISCLOSURE_WITHHOLDS } = await import("../features/aiConsent");
-    expect(DISCLOSURE_WITHHOLDS).toContain("Building a plan: your safety check answers, beyond the kind of plan they pick");
+    expect(DISCLOSURE_WITHHOLDS).toContain("Building a plan: your safety check answers");
+  });
+
+  it("says Ask Health and Find patterns are told why there is no calorie target", async () => {
+    const { DISCLOSURE_SENDS } = await import("../features/aiConsent");
+    const line = DISCLOSURE_SENDS.find((l) => l.includes("if your safety check answers rule out a calorie target"))!;
+    expect(line).toContain("under 18, pregnant or recently postpartum, or have a heart condition");
+    expectCopyRules(line);
+  });
+
+  it("says symptom and sleep notes are kept in the account (bug hunt D8 H6)", async () => {
+    const { DISCLOSURE_SENDS } = await import("../features/aiConsent");
+    const said = DISCLOSURE_SENDS.join(" ");
+    expect(said).not.toMatch(/stay on (this|your) device/i);
+    expect(said).toContain("kept with your journal in your ConjureOS account, and are not sent");
   });
 });
 

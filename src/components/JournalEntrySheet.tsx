@@ -18,11 +18,15 @@ import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { removeSession } from "../features/exercise";
+import { shownAmount, storedQuantity } from "../features/servingUnits";
 import { flOzToMl, mlToFlOz } from "../features/water";
 import type { Profile } from "../types";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { NumberField } from "./NumberField";
 import { CloseIcon } from "./icons";
+import { ENTRY_GONE } from "../features/diary";
+import { useDialog } from "../hooks/useDialog";
+import { useSureTap } from "../hooks/useSureTap";
 
 type Units = Profile["units"];
 
@@ -89,9 +93,12 @@ export function JournalEntrySheet({
   useScrollLock();
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const tap = useSureTap();
+  const [gone, setGone] = useState(false);
 
   // Food
-  const [qty, setQty] = useState<number | undefined>(1);
+  const [qty, setQty] = useState<number | undefined>(event.rawValue ?? 1);
+  const [qtyEdited, setQtyEdited] = useState(false);
   const [meal, setMeal] = useState<MealType>((event.meal as MealType) ?? "snacks");
   // Water — edited in the user's own units, converted on save.
   // Prefer the entry's TRUE stored value over the rounded display string; the
@@ -120,9 +127,19 @@ export function JournalEntrySheet({
     setBusy(true);
     try {
       const repo = await getRepository();
+      const stored =
+        event.kind === "food"
+          ? await repo.getDiaryEntry(event.id)
+          : (await (event.kind === "water" ? repo.listWaterRange("", "9999") : repo.listSymptomsRange("", "9999"))).some(
+              (e) => e.id === event.id,
+            );
+      if (!stored) {
+        setGone(true);
+        return;
+      }
       if (event.kind === "food") {
         await repo.updateDiaryEntry(event.id, {
-          ...(qty && qty > 0 ? { quantity: Math.round(qty * 100) / 100 } : {}),
+          ...(qtyEdited && qty && qty > 0 ? { quantity: storedQuantity(qty) } : {}),
           meal,
         });
       } else if (event.kind === "water") {
@@ -183,12 +200,14 @@ export function JournalEntrySheet({
     (event.kind === "water" && !!amount && amount > 0) ||
     (event.kind === "symptom" && label.trim().length > 0);
 
+  const { layer, dialog, close } = useDialog(TITLES[event.kind], onClose, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label={TITLES[event.kind]} onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>{TITLES[event.kind]}</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={18} />
           </button>
         </div>
@@ -202,9 +221,12 @@ export function JournalEntrySheet({
                 <span>Servings</span>
                 <NumberField
                   className="qty-input"
-                  value={qty}
-                  onChange={setQty}
-                  min={0.1}
+                  value={qty === undefined ? undefined : shownAmount(qty)}
+                  onChange={(v) => {
+                    setQty(v);
+                    setQtyEdited(true);
+                  }}
+                  min={0.01}
                   max={99}
                   decimals={2}
                   aria-label="Servings"
@@ -247,12 +269,13 @@ export function JournalEntrySheet({
                 <span>What was it?</span>
                 <input className="text-input" value={label} onChange={(e) => setLabel(e.target.value)} />
               </label>
-              <div className="field">
+              <div className="field" role="group" aria-label="How bad? 1 barely noticed, 5 severe">
                 <span>How bad?</span>
                 <div className="wb-chips">
                   {SEVERITY.map((n) => (
                     <button
                       key={n}
+                      aria-pressed={severity === n}
                       className={`chip-btn${severity === n ? " active" : ""}`}
                       onClick={() => setSeverity(severity === n ? undefined : n)}
                     >
@@ -285,6 +308,11 @@ export function JournalEntrySheet({
                 : "This came from your watch, so it can't be deleted here — hide it from the day on the Exercise screen."}
             </div>
           )}
+          {gone && (
+            <div className="notice notice-error" role="alert">
+              {ENTRY_GONE}
+            </div>
+          )}
         </div>
 
         <div className="sheet-foot">
@@ -292,7 +320,12 @@ export function JournalEntrySheet({
             <button
               className={`btn ${confirmDelete ? "danger" : "danger-subtle"}`}
               disabled={busy}
-              onClick={() => (confirmDelete ? void del() : setConfirmDelete(true))}
+              onClick={(e) => {
+                if (!confirmDelete) {
+                  tap.asked();
+                  setConfirmDelete(true);
+                } else if (tap.sure(e)) void del();
+              }}
             >
               {confirmDelete ? "Tap to confirm" : "Delete"}
             </button>

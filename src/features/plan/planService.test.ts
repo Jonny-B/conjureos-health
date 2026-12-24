@@ -43,7 +43,6 @@ describe("commitNewPlan preserves pre-plan profile data", () => {
         weightKg: 85,
         goalWeightKg: 78,
         activityLevel: "very_active",
-        direction: "lose",
         units: "imperial",
       },
       currentProfile: cogProfile,
@@ -136,7 +135,7 @@ describe("modifyPlanInPlace", () => {
       both,
       // Lowering the goal weight keeps direction=lose but the recompute still
       // runs; assert it produced a fresh, non-null target that persisted.
-      { ...cur, direction: "lose", goalWeightKg: 70 },
+      { ...cur, goalWeightKg: 70 },
       { endDate: both.endDate },
       { currentProfile: cur, currentGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 } },
     );
@@ -164,7 +163,7 @@ describe("modifyPlanInPlace", () => {
     const getFit: Plan = { ...both, mode: "get_fit", targets: { dailyCalories: null } };
     const res = await modifyPlanInPlace(
       getFit,
-      { ...cur, direction: "maintain" },
+      cur,
       {},
       { currentProfile: cur, currentGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 } },
     );

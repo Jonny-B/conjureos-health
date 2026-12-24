@@ -10,6 +10,8 @@
 
 import { useState } from "react";
 import { HealthDataPolicy } from "./HealthDataPolicy";
+import { ResetHealthData } from "./ResetHealthData";
+import { anythingStored } from "../features/resetData";
 import {
   CONSENT_APP_NAME,
   CONSENT_BODY,
@@ -21,15 +23,23 @@ export function HealthConsentGate({
   onAgree,
   withdrawalNotSaved = false,
   onRetryWithdrawal,
+  onDataCleared,
 }: {
   onAgree: () => void;
   /** A withdrawal in this session could not clear the stored agreement. */
   withdrawalNotSaved?: boolean;
   /** Save that withdrawal again. */
   onRetryWithdrawal?: () => Promise<unknown>;
+  onDataCleared?: () => void;
 }) {
   const [checked, setChecked] = useState(false);
-  const [declined, setDeclined] = useState(false);
+  // Said no: whether anything they saved before is here to delete. "leaving" is
+  // deleted here, and not in the account yet.
+  const [declined, setDeclined] = useState<"nothing" | "stored" | "deleted" | "leaving" | null>(null);
+  const decline = async () => {
+    const any = await anythingStored();
+    setDeclined((was) => (!any ? "nothing" : was === "leaving" ? was : "stored"));
+  };
   const [policyOpen, setPolicyOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
@@ -85,21 +95,39 @@ export function HealthConsentGate({
               checked={checked}
               onChange={(e) => {
                 setChecked(e.target.checked);
-                setDeclined(false);
+                setDeclined(null);
               }}
             />
             <span>{CONSENT_CHECKBOX}</span>
           </label>
 
-          {declined && (
+          {declined === "nothing" && (
             <p className="muted small" role="status">
-              Nothing has been saved. {CONSENT_APP_NAME} cannot keep a record for you without your
+              Nothing you do here is saved. {CONSENT_APP_NAME} cannot keep a record for you without your
               agreement, so it stays on this screen until you agree. You can close the app.
             </p>
           )}
+          {declined && declined !== "nothing" && (
+            <>
+              <p className="muted small" role="status">
+                {CONSENT_APP_NAME} keeps and sends nothing new without your agreement, so it stays on this
+                screen until you agree.{" "}
+                {declined === "stored"
+                  ? "What you saved before is still here. You can delete it below, or close the app and leave it."
+                  : declined === "leaving"
+                    ? "What you saved before is deleted on this device."
+                    : "What you saved before is deleted. You can close the app."}
+              </p>
+              <ResetHealthData
+                everythingOnly
+                onDataCleared={onDataCleared}
+                onEverythingDeleted={(reached) => setDeclined(reached ? "deleted" : "leaving")}
+              />
+            </>
+          )}
 
           <div className="disclaimer-actions">
-            <button type="button" className="btn" onClick={() => setDeclined(true)}>
+            <button type="button" className="btn" onClick={() => void decline()}>
               Not now
             </button>
             {/* Not while a retry is clearing the file: agreeing then could

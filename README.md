@@ -48,8 +48,10 @@ The tabs are Diary, Add, Plan and Journal; Settings is the cog in the header.
   and body-stats step, dates and inputs, review) builds a food plan. Calories
   come from a Mifflin-St Jeor estimate for your goal, with a manual override, and
   the AI writes the plan's goals. The safety step puts anyone under 18, pregnant
-  or with a heart condition on a logging-only plan with no calorie target; no
-  number, "left" or "over" is shown or handed out for it. The Plan tab holds the
+  or with a heart condition on a logging-only plan with no calorie target, made
+  in the app without the AI; no number, "left" or "over" is shown or handed out for it.
+  Those answers stay on the profile when the plan goes, and only "Delete everything"
+  drops them. The Plan tab holds the
   daily targets, the weekly movement goal and its progress, and the weight graph
   with a weigh-in, history and BMI.
 - **Journal** — a month grid, a day's timeline of food, water, sleep, symptoms,
@@ -83,7 +85,7 @@ between devices:
   and every cross-app action refuses. Withdrawing it in Settings stops
   collection at once and returns to that screen; if the withdrawal could not be
   saved, the screen says so and offers a retry.
-- **AI agreement** (`ai-consent.json`, disclosure version 4, which also names ConjureOS Chat), asked in place the
+- **AI agreement** (`ai-consent.json`, disclosure version 5, which also names ConjureOS Chat), asked in place the
   first time a feature needs it, or in Settings. One agreement covers every
   feature that sends anything to the AI (`AI_FEATURES` in
   `src/features/aiConsent.ts`): building a plan, adding food from a description
@@ -97,7 +99,8 @@ between devices:
 Settings also holds units, the Consumer Health Data Privacy policy (the text
 lives in `src/components/HealthDataPolicy.tsx`; keep it true when a data flow
 changes) and Reset health data, which clears one history at a time or all of
-them.
+them, or deletes everything (`src/features/resetData.ts`): the profile and saved
+foods too, but not the record of what the person agreed to.
 
 ### Community food database
 
@@ -124,9 +127,12 @@ swap without touching the UI:
   `npm run dev`.
 - **`src/data/`** — a single `Repository` interface. `MockRepository`, the
   default and the one a store install uses, keeps the data in `localStorage`
-  (authoritative per device) with a best-effort mirror in the VFS file
-  `store.json`. A **Supabase** implementation sits behind the same interface
-  (see Backend). Nothing above this line knows which is live.
+  and in the VFS file `store.json`, the account's copy. It merges the two
+  (`src/data/mergeStores.ts`) when the app opens, comes back to the front or
+  sees the file change, and before every write, so each device ends up with
+  what the others logged. Without the agreement to keep health data nothing goes
+  either way but deletions. A **Supabase** implementation sits behind the same
+  interface (see Backend). Nothing above this line knows which is live.
 - **`src/features/`** + **`src/screens/`** — pure logic (diary math, goals,
   food search, plan generation, the AI gate) and the React UI.
 
@@ -173,10 +179,10 @@ store publish, which runs `npm run build:inline`.
 ### Backend
 
 The per-user data (diary, plan, weight, sleep, water, symptoms) is kept in the
-on-device store, mirrored to a VFS file that ConjureOS syncs to the account (a
-new device seeds itself from it once). `src/data/supabaseRepository.ts` can use
-the shared ConjureOS project's `fitness` schema (SQL and edge functions in a
-private backend repo, not in this tree), but only when `VITE_SUPABASE_URL` +
+on-device store and in a VFS file that ConjureOS syncs to the account; the app
+merges the two. `src/data/supabaseRepository.ts` can use the shared ConjureOS
+project's `fitness` schema (SQL and edge functions in a private backend repo,
+not in this tree), but only when `VITE_SUPABASE_URL` +
 `VITE_SUPABASE_ANON_KEY` are baked in **and** the host hands the app a user
 session token. ConjureOS gives that token only to built-in apps, so a store
 install gets none and stays on the local store. The publish workflow does bake

@@ -9,10 +9,12 @@
 
 import { useState } from "react";
 import { COMMON_SYMPTOMS } from "../types";
+import { todayISO } from "../features/diary";
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 const SEVERITY = [1, 2, 3, 4, 5];
 
@@ -51,12 +53,14 @@ export function SymptomSheet({
     }
   };
 
+  const { layer, dialog, close } = useDialog("Record how you felt", onClose, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Record how you felt" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>How you felt</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={18} />
           </button>
         </div>
@@ -66,6 +70,7 @@ export function SymptomSheet({
             {COMMON_SYMPTOMS.map((s) => (
               <button
                 key={s}
+                aria-pressed={label === s}
                 className={`chip-btn${label === s ? " active" : ""}`}
                 onClick={() => setLabel(s)}
               >
@@ -88,12 +93,13 @@ export function SymptomSheet({
             />
           </label>
 
-          <div className="field">
+          <div className="field" role="group" aria-label="How bad? 1 barely noticed, 5 severe, optional">
             <span>How bad? (optional)</span>
             <div className="wb-chips">
               {SEVERITY.map((n) => (
                 <button
                   key={n}
+                  aria-pressed={severity === n}
                   className={`chip-btn${severity === n ? " active" : ""}`}
                   onClick={() => setSeverity(severity === n ? undefined : n)}
                 >
@@ -115,9 +121,11 @@ export function SymptomSheet({
           </label>
 
           <div className="muted small">
-            Recorded at the current time, so it lands on your journal where it happened.
-            Notes stay on your device — the AI pattern-finder only sees them if you turn
-            that on in Settings.
+            {date === todayISO()
+              ? "Recorded at the current time, so it lands on your journal where it happened."
+              : "Recorded for this day, without a time."}{" "}
+            Your note is kept with your journal in your ConjureOS account. It goes to the AI
+            only if you turn that on in Settings.
           </div>
         </div>
 

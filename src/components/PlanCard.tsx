@@ -6,7 +6,6 @@
 
 import type { Goals, Plan } from "../types";
 import { planModeLabel, visiblePlanGoals } from "../features/plan/display";
-import { planTracksCalories } from "../features/plan/model";
 import { ChevronRight, TrendsIcon } from "./icons";
 
 /** Home-screen card summarizing the active plan, or a create-a-plan prompt
@@ -14,10 +13,13 @@ import { ChevronRight, TrendsIcon } from "./icons";
 export function PlanCard({
   plan,
   goals,
+  tracksCalories,
   onOpen,
 }: {
   plan: Plan | null;
   goals: Goals;
+  /** False for someone with no calorie target (features/plan/model.ts). */
+  tracksCalories: boolean;
   onOpen: () => void;
 }) {
   const topGoals = plan ? visiblePlanGoals(plan).slice(0, 3).map((g) => g.label) : [];
@@ -39,8 +41,7 @@ export function PlanCard({
         <>
           <div className="plan-card-plan">
             <span className="plan-card-mode">{planModeLabel(plan)}</span>
-            {/* A logging-only plan has no calorie target to show. */}
-            {planTracksCalories(plan) && (
+            {tracksCalories && (
               <>
                 <span className="muted small">·</span>
                 <span className="muted small">{goals.calories.toLocaleString()} cal/day</span>
@@ -56,7 +57,11 @@ export function PlanCard({
           )}
         </>
       ) : (
-        <div className="muted small">Set a calorie target and a weekly movement goal. Tap to start one.</div>
+        <div className="muted small">
+          {tracksCalories
+            ? "Set a calorie target and a weekly movement goal. Tap to start one."
+            : "Food and habit tracking, with no calorie target. Tap to start one."}
+        </div>
       )}
     </button>
   );

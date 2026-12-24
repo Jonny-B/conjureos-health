@@ -6,7 +6,9 @@
  * fallback can share these without importing each other.
  */
 
-import type { Plan, PlanGoal, PlanMode, SafetyIntake, Sex } from "../../types";
+import type { Plan, PlanGoal, PlanMode, Profile, SafetyIntake, Sex } from "../../types";
+import { answersOn, joinAnswers } from "../../data/mergeStores";
+import { requiresLoggingOnly } from "../safety/intakeGate";
 
 /** Everything the wizard gathers before generating a plan. */
 export interface PlanInput {
@@ -67,19 +69,61 @@ export function modeTracksFood(mode: PlanMode): boolean {
   return mode === "eat_better" || mode === "both";
 }
 
+/** The part of a plan the safety check looks at. */
+type Checked = Pick<Plan, "mode" | "safety" | "createdAt"> | null | undefined;
+
+/**
+ * The safety check answers in force: each as it was given last, on the plan or
+ * with the profile. They outlive the plan, and either can come from another
+ * device, or from an older version that writes only the plan's.
+ */
+export function safetyAnswers(plan: Checked, profile: Profile | null | undefined): SafetyIntake | undefined {
+  return joinAnswers(answersOn(plan), profile?.safety);
+}
+
 /**
  * Whether the user logs food against a calorie target at all.
  *
- * False only for a `logging_only` plan: the mode the safety gate forces for
- * someone under 18, pregnant or postpartum, or with a heart condition. Those
- * users log food with no budget, so nothing — the diary, Ask Health, or another
- * app reading through an action — may show them a target, a "remaining", or an
- * "over". Callers outside the app get this boolean and never the reason:
- * handing out the mode would tell them which of those applies.
+ * False for anyone the safety check gates: under 18, pregnant or postpartum, or
+ * with a heart condition (features/safety/intakeGate.ts). That is a
+ * `logging_only` plan, the mode the check forces; the latest answers, when the
+ * plan is gone or older than they are; and an age under 18 on the profile,
+ * whatever else is stored. Those users log food with no budget, so nothing (the
+ * diary, Ask Health, or another app reading through an action) may show them a
+ * target, a "remaining", or an "over". Callers outside the app get this boolean
+ * and never the reason: handing out the mode would tell them which applies.
  *
  * Everyone else tracks against a target, including someone with no plan yet
  * (the default goals) and a legacy get-fit plan (the stored goals).
  */
-export function planTracksCalories(plan: Pick<Plan, "mode"> | null | undefined): boolean {
-  return plan?.mode !== "logging_only";
+export function planTracksCalories(plan: Checked, profile: Profile | null | undefined): boolean {
+  return plan?.mode !== "logging_only" && !targetRuledOut(plan, profile);
+}
+
+/** Whether what the person answered, their age included, rules a target out. A
+ *  `logging_only` plan can be from before they answered otherwise. */
+export function targetRuledOut(plan: Checked, profile: Profile | null | undefined): boolean {
+  if (profile && profile.age < 18) return true;
+  const answers = safetyAnswers(plan, profile);
+  return !!answers && requiresLoggingOnly(answers);
+}
+
+/** The ages older versions filled in themselves: 30 to start with, 28 for a box
+ *  that was emptied. */
+const FILLED_IN_AGES = [28, 30];
+
+/**
+ * The age and sex the person gave, each undefined where nobody did. Older
+ * versions started at 30 and Female and kept no word of which was chosen, so
+ * those are taken as unanswered until the person gives them here. So is an age
+ * that does not fit what they answered last about being under 18.
+ */
+export function givenStats(plan: Checked, profile: Profile | null | undefined): { age?: number; sex?: Sex } {
+  if (!profile) return {};
+  const answers = safetyAnswers(plan, profile);
+  const fits = !answers || (answers.ageBand === "under_18") === profile.age < 18;
+  return {
+    ...(fits && (answers?.ageGiven || !FILLED_IN_AGES.includes(profile.age)) ? { age: profile.age } : {}),
+    ...(answers?.sexGiven || profile.sex !== "female" ? { sex: profile.sex } : {}),
+  };
 }

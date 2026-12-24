@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ActivityLevel, GoalDirection, Profile, Sex } from "../types";
 import { ACTIVITY_LABELS } from "../features/goals";
-import { NumberField } from "./NumberField";
+import { NumberField, parseTyped } from "./NumberField";
 import { cmToIn, inToCm, weightToDisplay, weightToKg, weightUnit } from "../features/units";
 
 /**
@@ -15,6 +15,10 @@ export const SEX_LABELS: Record<Sex, string> = {
   female: "Female",
   not_shared: "Not Shared",
 };
+
+/** The weights the app takes, wherever one is typed. */
+export const MIN_WEIGHT_KG = 25;
+export const MAX_WEIGHT_KG = 400;
 
 const DIRECTION_LABELS: Record<GoalDirection, string> = {
   lose: "Lose weight",
@@ -33,7 +37,13 @@ export function UnitsToggle({
   return (
     <div className="chip-row units-toggle">
       {(["metric", "imperial"] as const).map((u) => (
-        <button key={u} type="button" className={`chip${units === u ? " active" : ""}`} onClick={() => onChange(u)}>
+        <button
+          key={u}
+          type="button"
+          aria-pressed={units === u}
+          className={`chip${units === u ? " active" : ""}`}
+          onClick={() => onChange(u)}
+        >
           {u === "metric" ? "Metric" : "Imperial"}
         </button>
       ))}
@@ -60,18 +70,19 @@ export function BodyStatsFields({
 }) {
   return (
     <div className="body-stats">
-      <label className="field">
+      {/* Not a <label>: that would name the first button "Units" alone. */}
+      <div className="field" role="group" aria-label="Units">
         <span>Units</span>
         <UnitsToggle units={units} onChange={onUnits} />
-      </label>
+      </div>
       <div className="body-stats-row">
         <HeightField units={units} heightCm={heightCm} onChange={onHeightCm} />
         <label className="field">
           <span>Weight ({weightUnit(units)})</span>
           <NumberField
             value={weightKg == null ? undefined : weightToDisplay(weightKg, units)}
-            min={weightToDisplay(25, units)}
-            max={weightToDisplay(400, units)}
+            min={weightToDisplay(MIN_WEIGHT_KG, units)}
+            max={weightToDisplay(MAX_WEIGHT_KG, units)}
             decimals={1}
             onChange={(n) => onWeightKg(n == null ? undefined : Math.round(weightToKg(n, units) * 100) / 100)}
             aria-label="Weight"
@@ -144,7 +155,7 @@ function ImperialHeight({
 
   const push = (f: string, i: string) => {
     const ft = f.trim() === "" ? null : Number(f);
-    const inch = i.trim() === "" ? null : Number(i);
+    const inch = i.trim() === "" ? null : parseTyped(i);
     if (ft == null && inch == null) {
       onChange(undefined);
       return;
@@ -161,14 +172,14 @@ function ImperialHeight({
     }
   };
   const onIn = (v: string) => {
-    if (v === "" || /^\d{0,2}(\.\d{0,2})?$/.test(v)) {
+    if (v === "" || /^\d{0,2}([.,]\d{0,2})?$/.test(v)) {
       setInRaw(v);
       push(ftRaw, v);
     }
   };
   // 14" folds to +1' 2" when leaving the field, so the pair always reads sanely.
   const normalize = () => {
-    const inch = Number(inRaw);
+    const inch = parseTyped(inRaw);
     if (!Number.isFinite(inch) || inch < 12) return;
     const ft = Math.min(8, (Number(ftRaw) || 0) + Math.floor(inch / 12));
     const rem = Math.round((inch % 12) * 10) / 10;
@@ -226,8 +237,8 @@ export function GoalWeightField({
       <span>Goal weight ({weightUnit(units)}){optional ? " — optional" : ""}</span>
       <NumberField
         value={goalWeightKg == null ? undefined : weightToDisplay(goalWeightKg, units)}
-        min={weightToDisplay(25, units)}
-        max={weightToDisplay(400, units)}
+        min={weightToDisplay(MIN_WEIGHT_KG, units)}
+        max={weightToDisplay(MAX_WEIGHT_KG, units)}
         decimals={1}
         onChange={(n) => onChange(n == null ? undefined : Math.round(weightToKg(n, units) * 100) / 100)}
         aria-label="Goal weight"
@@ -247,17 +258,21 @@ export function AgeField({ age, onChange }: { age: number | undefined; onChange:
   return (
     <label className="field">
       <span>Age</span>
-      <NumberField value={age} min={10} max={120} onChange={onChange} aria-label="Age" />
+      <NumberField value={age} min={10} max={120} roundDown onChange={onChange} aria-label="Age" />
     </label>
   );
 }
 
-/** Biological-sex picker for the BMR estimate, including "prefer not to say". */
-export function SexField({ sex, onChange }: { sex: Sex; onChange: (s: Sex) => void }) {
+/** Biological-sex picker for the BMR estimate, including "prefer not to say".
+ *  Starts unanswered: a default would be read as the person's own choice. */
+export function SexField({ sex, onChange }: { sex: Sex | undefined; onChange: (s: Sex) => void }) {
   return (
     <label className="field">
       <span>Sex</span>
-      <select className="select" value={sex} onChange={(e) => onChange(e.target.value as Sex)}>
+      <select className="select" value={sex ?? ""} onChange={(e) => onChange(e.target.value as Sex)}>
+        <option value="" disabled>
+          Choose
+        </option>
         {(Object.keys(SEX_LABELS) as Sex[]).map((s) => (
           <option key={s} value={s}>
             {SEX_LABELS[s]}

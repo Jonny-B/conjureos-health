@@ -150,7 +150,7 @@ describe("the disclosure names Ask Health", () => {
   it("names Ask Health for the ask path, and names no coach", () => {
     const lines = [...DISCLOSURE_SENDS, ...DISCLOSURE_WITHHOLDS];
     expect(lines).toContain("Ask Health: today in full, plus daily totals from the 2 days before");
-    expect(lines).toContain("Ask Health: anything from more than 2 days before today");
+    expect(lines).toContain("Ask Health: anything from more than 2 days before today, except your latest weight");
     expect(lines).toContain(
       "The names of foods you ate (up to 12 a day for Find patterns; up to 25 for today, with Ask Health)",
     );
@@ -202,6 +202,6 @@ describe("the disclosure covers every feature that sends to the AI", () => {
   });
 
   it("is on the version that re-asks everyone who agreed to the narrower wording", () => {
-    expect(DISCLOSURE_VERSION).toBe(4);
+    expect(DISCLOSURE_VERSION).toBe(5);
   });
 });

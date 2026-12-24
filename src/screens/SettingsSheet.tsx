@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Goals, Profile } from "../types";
+import { DEFAULT_PROFILE, type Goals, type Profile } from "../types";
 import { getRepository } from "../data/repository";
+import { reportSaveFailure } from "../data/saveFailure";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
-import { clearAllHistories, clearHistory, visibleHistoryItems } from "../features/resetData";
 import { HealthDataPolicy } from "../components/HealthDataPolicy";
+import { ResetHealthData } from "../components/ResetHealthData";
 import { useAiAgreement } from "../components/useAiAgreement";
 import {
   AI_AGREEMENT_NOT_SAVED,
@@ -18,6 +19,7 @@ import {
   withdrawAiJournalConsent,
 } from "../features/aiConsent";
 import type { AiJournalConsent } from "../types";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * Settings (the cog) — strictly "about your app", NOT a plan editor.
@@ -51,6 +53,7 @@ export function SettingsSheet({
   // A withdrawal of the AI agreement in this session could not be saved.
   const [aiNotSaved, setAiNotSaved] = useState(aiWithdrawalNotSaved);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [clearing, setClearing] = useState(false);
   // Giving the agreement here, not only from a feature that asks for it: the
   // food estimates ConjureOS's assistant and other apps ask for are refused
   // with a line that sends the person here (bridge/actions.ts,
@@ -87,29 +90,35 @@ export function SettingsSheet({
 
   // Units is a display preference — apply + persist it the instant it's tapped
   // (not only on Save, which is easy to miss), so the choice can never be lost
-  // by closing the sheet. NEVER fabricate a DEFAULT profile here (that once
-  // reverted real stats); with no stored profile the choice rides the next plan
-  // edit's profile write instead.
+  // by closing the sheet. With no stored profile it is saved on one marked
+  // `placeholderStats`, so nothing takes the default numbers for the person's.
+  // The profile is read from the store first: App's copy can be missing, or from
+  // before another device's change, and a DEFAULT profile saved over a stored one
+  // once reverted real stats.
   const setUnits = async (u: Profile["units"]) => {
     if (u === units) return;
     setUnitsState(u);
-    if (!profile) return;
     try {
       const repo = await getRepository();
-      const next: Profile = { ...profile, units: u };
+      const stored = (await repo.getProfile()) ?? profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const };
+      const next: Profile = { ...stored, units: u };
       await repo.saveProfile(next);
       onSave(goals, next);
-    } catch {
-      /* best-effort — nothing else here persists units */
+    } catch (err) {
+      setUnitsState(units);
+      reportSaveFailure("your units", err);
     }
   };
 
+  // Up until a delete or a withdrawal has said how it went.
+  const { layer, dialog, close } = useDialog("Settings", onClose, clearing || withdrawing);
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <header className="sheet-head">
           <h2>Settings</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button className="icon-btn" aria-label="Close" onClick={close}>
             <CloseIcon size={20} />
           </button>
         </header>
@@ -118,7 +127,13 @@ export function SettingsSheet({
           <Field label="Units">
             <div className="chip-row">
               {(["metric", "imperial"] as const).map((u) => (
-                <button key={u} type="button" className={`chip${units === u ? " active" : ""}`} onClick={() => void setUnits(u)}>
+                <button
+                  key={u}
+                  type="button"
+                  aria-pressed={units === u}
+                  className={`chip${units === u ? " active" : ""}`}
+                  onClick={() => void setUnits(u)}
+                >
                   {u === "metric" ? "Metric (kg, cm)" : "Imperial (lb, in)"}
                 </button>
               ))}
@@ -220,35 +235,15 @@ export function SettingsSheet({
           {/* Reset shown inline (no expand-in-place): the sheet is bottom-anchored,
               so a growing dropdown pushed the whole sheet up — jarring. */}
           <div className="section-label">Reset health data</div>
-          <div className="reset-list">
-            <p className="muted small reset-warning">
-              Clearing is permanent. Your profile and units are kept.
-            </p>
-            {visibleHistoryItems().map((item) => (
-              <ResetRow
-                key={item.kind}
-                label={item.label}
-                desc={item.desc}
-                onClear={async () => {
-                  await clearHistory(item.kind);
-                  onDataCleared?.();
-                }}
-              />
-            ))}
-            <ResetRow
-              label="Clear all history"
-              desc="Everything above, in one go"
-              danger
-              onClear={async () => {
-                await clearAllHistories();
-                onDataCleared?.();
-              }}
-            />
-          </div>
+          <ResetHealthData
+            onBusy={setClearing}
+            onDataCleared={onDataCleared}
+            onEverythingDeleted={() => setUnitsState("metric")}
+          />
         </div>
 
         <footer className="sheet-foot">
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={close}>
             Done
           </button>
         </footer>
@@ -261,70 +256,9 @@ export function SettingsSheet({
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="field">
+    <div className="field" role="group" aria-label={label}>
       <span>{label}</span>
       {children}
-    </label>
-  );
-}
-
-/**
- * One history row in "Reset health data". Destructive, so the button arms on
- * the first tap ("Tap to confirm") and disarms itself after a few seconds —
- * no accidental single-tap wipes, no browser confirm() dialogs (unreliable in
- * the app WebView).
- */
-function ResetRow({
-  label,
-  desc,
-  danger = false,
-  onClear,
-}: {
-  label: string;
-  desc: string;
-  danger?: boolean;
-  onClear: () => Promise<void>;
-}) {
-  const [state, setState] = useState<"idle" | "armed" | "busy" | "done">("idle");
-
-  // Both transient states fall back to idle on their own: "armed" disarms if the
-  // user walks away without confirming, "done" clears the confirmation tick.
-  // Driving them from one effect means the timer is always cleaned up on
-  // unmount, and re-clicking mid-countdown restarts it rather than stacking.
-  useEffect(() => {
-    if (state !== "armed" && state !== "done") return;
-    const t = window.setTimeout(() => setState("idle"), state === "armed" ? 3500 : 2000);
-    return () => window.clearTimeout(t);
-  }, [state]);
-
-  const click = async () => {
-    if (state === "idle") {
-      setState("armed");
-      return;
-    }
-    if (state !== "armed") return;
-    setState("busy");
-    try {
-      await onClear();
-      setState("done"); // the effect above returns it to idle
-    } catch {
-      setState("idle");
-    }
-  };
-
-  return (
-    <div className="reset-row">
-      <div className="reset-row-text">
-        <div className={`reset-row-label${danger ? " danger-text" : ""}`}>{label}</div>
-        <div className="muted small">{desc}</div>
-      </div>
-      <button
-        className={`btn reset-btn${state === "armed" || danger ? " danger" : ""}`}
-        disabled={state === "busy"}
-        onClick={() => void click()}
-      >
-        {state === "idle" ? "Clear" : state === "armed" ? "Tap to confirm" : state === "busy" ? "Clearing…" : "Cleared ✓"}
-      </button>
     </div>
   );
 }

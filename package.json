@@ -1,6 +1,6 @@
 {
   "name": "conjureos-health",
-  "version": "1.46.1",
+  "version": "1.47.1",
   "description": "Conjure Health: calorie + nutrition logging, daily targets, weight tracking, and a simple weight-loss plan for ConjureOS.",
   "type": "module",
   "license": "MIT",
@@ -1891,7 +1891,7 @@
                   },
                   "at": {
                     "type": "string",
-                    "description": "HH:MM local."
+                    "description": "HH:MM local. 00:00 when no time is known."
                   }
                 },
                 "required": [
@@ -1963,7 +1963,7 @@
                         },
                         "at": {
                           "type": "string",
-                          "description": "HH:MM local."
+                          "description": "HH:MM local. 00:00 when no time is known."
                         }
                       },
                       "required": [
@@ -2127,7 +2127,7 @@
     ],
     "aiAgreement": {
       "file": "ai-consent.json",
-      "version": 4
+      "version": 5
     },
     "intents": {
       "addFood": {

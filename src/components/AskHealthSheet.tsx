@@ -24,6 +24,7 @@ import { aiConsentGeneration, onAiConsentWithdrawn } from "../features/aiConsent
 import { healthConsentGeneration } from "../features/healthConsent";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { CloseIcon } from "./icons";
+import { useDialog } from "../hooks/useDialog";
 
 export function AskHealthSheet({
   /** Question to send on open. Null when the sheet is opened to read back. */
@@ -122,9 +123,12 @@ export function AskHealthSheet({
 
   const empty = items !== null && items.length === 0 && !busy && !gone;
 
+  // Closing loses nothing: an answer on its way is saved with the conversation.
+  const { layer, dialog } = useDialog("Ask Health", onClose);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Ask Health" onClick={onClose}>
-      <div className="sheet chat-sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet chat-sheet" {...dialog}>
         <div className="sheet-head">
           <h2>Ask Health</h2>
           <button className="icon-btn" aria-label="Close" onClick={onClose}>

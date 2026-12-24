@@ -13,7 +13,7 @@ import type { Profile, SleepEntry, SymptomEntry, WaterEntry } from "../types";
 type Units = Profile["units"];
 import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
-import { todayISO } from "../features/diary";
+import { happenedAt, todayISO } from "../features/diary";
 import { formatSleep, sleepMinutes } from "../features/sleep";
 import { DEFAULT_WATER_TARGET_ML, fmtWater, totalMl, waterPresets } from "../features/water";
 import { SleepSheet } from "./SleepSheet";
@@ -160,9 +160,11 @@ export function WellbeingCard({
           <ul className="wb-symptoms">
             {symptoms.map((s) => (
               <li key={s.id}>
-                <span className="wb-symptom-time">
-                  {new Date(s.loggedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-                </span>
+                {happenedAt(s.loggedAt, date) && (
+                  <span className="wb-symptom-time">
+                    {new Date(s.loggedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                  </span>
+                )}
                 <span className="wb-symptom-label">{s.label}</span>
                 {s.severity ? <span className="wb-sev">{s.severity}/5</span> : null}
                 <button

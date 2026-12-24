@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import type { Goals, Plan, Profile, WeightEntry } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import { getRepository } from "../data/repository";
-import { todayISO } from "../features/diary";
 import { bmi } from "../features/goals";
-import { modeTracksFood } from "../features/plan/model";
+import { givenStats, modeTracksFood, targetRuledOut } from "../features/plan/model";
 import { goalsToTargets, targetsToGoals, updatePlan } from "../features/plan/planService";
-import { fmtWeight, weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { fmtWeight, weightToDisplay, weightUnit } from "../features/units";
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
 import { pickWeightKg } from "../components/WeightCard";
+import { WeighIn } from "../components/WeighIn";
 import { toIntInRange } from "../features/num";
 import { weekExerciseProgress, type WeekExerciseProgress } from "../features/exercise";
 
@@ -25,40 +25,81 @@ import { weekExerciseProgress, type WeekExerciseProgress } from "../features/exe
 export function PlanScreen({
   profile,
   plan,
+  tracksCalories,
   goals,
   onPlanChange,
   onEditPlan,
+  onChangeAnswers,
   onStartPlan,
   nonce = 0,
 }: {
   profile: Profile | null;
+  /** As it may be shown (features/plan/display.ts, `planToShow`). */
   plan: Plan | null;
+  /** False for someone with no calorie target (features/plan/model.ts). */
+  tracksCalories: boolean;
   goals: Goals;
   onPlanChange: (plan: Plan | null) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
+  /** The same, opened at the safety answers. */
+  onChangeAnswers: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
   onStartPlan: () => void;
   /** Bumped by the app after any write, so derived views re-read. */
   nonce?: number;
 }) {
+  // The target was worked out from an age an older version filled in.
+  const ageUnasked =
+    plan && modeTracksFood(plan.mode) && profile && !profile.placeholderStats && givenStats(plan, profile).age == null;
   return (
     <div className="plan-screen">
-      {!plan && <PlanCtaCard onStartPlan={onStartPlan} />}
-      {plan && <PlanHeaderSection plan={plan} onEditPlan={onEditPlan} />}
+      {!plan && <PlanCtaCard tracksCalories={tracksCalories} onStartPlan={onStartPlan} />}
+      {plan && (
+        <PlanHeaderSection
+          plan={plan}
+          ruledOut={targetRuledOut(plan, profile)}
+          onEditPlan={onEditPlan}
+          onChangeAnswers={onChangeAnswers}
+        />
+      )}
+      {ageUnasked && (
+        <p className="muted small">
+          This plan takes your age as {profile.age}, which the app may have filled in for you. Check it in Edit plan.
+        </p>
+      )}
       {plan && modeTracksFood(plan.mode) && (
         <PlanTargetsSection plan={plan} goals={goals} onPlanChange={onPlanChange} />
       )}
       {plan && (plan.weeklyExerciseDays ?? 0) > 0 && (
         <ExerciseGoalSection target={plan.weeklyExerciseDays!} nonce={nonce} />
       )}
-      <TrendsPanel profile={profile} />
+      <TrendsPanel profile={profile} nonce={nonce} />
     </div>
   );
 }
 
 /** The plan's headline + the "Edit plan" entry point. */
-function PlanHeaderSection({ plan, onEditPlan }: { plan: Plan; onEditPlan: () => void }) {
+function PlanHeaderSection({
+  plan,
+  ruledOut,
+  onEditPlan,
+  onChangeAnswers,
+}: {
+  plan: Plan;
+  /** Their safety answers are why there is no calorie target. */
+  ruledOut: boolean;
+  onEditPlan: () => void;
+  onChangeAnswers: () => void;
+}) {
+  const target =
+    plan.targets?.dailyCalories != null
+      ? `${plan.targets.dailyCalories.toLocaleString()} cal a day`
+      : modeTracksFood(plan.mode)
+        ? "Daily targets below"
+        : plan.mode === "logging_only"
+          ? "No calorie target"
+          : null;
   return (
     <section className="plan-section">
       <div className="section-label">
@@ -71,11 +112,16 @@ function PlanHeaderSection({ plan, onEditPlan }: { plan: Plan; onEditPlan: () =>
       </div>
       {plan.goalText && <p className="plan-goal-text">{plan.goalText}</p>}
       <p className="muted small">
-        {plan.targets?.dailyCalories != null
-          ? `${plan.targets.dailyCalories.toLocaleString()} cal a day`
-          : "Daily targets below"}
-        {plan.endDate ? ` · until ${plan.endDate}` : ""}
+        {[target, plan.endDate ? `until ${plan.endDate}` : null].filter(Boolean).join(" · ")}
       </p>
+      {ruledOut && (
+        <p className="muted small">
+          That is because of your safety answers.{" "}
+          <button type="button" className="link-btn" onClick={onChangeAnswers}>
+            Change my answers
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -191,15 +237,16 @@ function PlanTargetsSection({
  * body stats / weigh-ins already entered are carried into the wizard, so
  * starting here never loses that data.
  */
-function PlanCtaCard({ onStartPlan }: { onStartPlan: () => void }) {
+function PlanCtaCard({ tracksCalories, onStartPlan }: { tracksCalories: boolean; onStartPlan: () => void }) {
   return (
     <section className="plan-section">
       <div className="section-label">Your plan</div>
       <div className="summary-card column plan-cta-card">
         <div className="plan-cta-title">Build your plan</div>
         <p className="muted small plan-cta-blurb">
-          A plan sets your daily calorie and macro targets from your goal, and tracks your weight
-          against it. It takes a minute, and your stats and weigh-ins carry straight in.
+          {tracksCalories
+            ? "A plan sets your daily calorie and macro targets from your goal, and tracks your weight against it. It takes a minute, and your stats and weigh-ins carry straight in."
+            : "A plan for food and habit tracking, with no calorie target. It takes a minute."}
         </p>
         <button className="btn primary block" onClick={onStartPlan}>
           Build your plan
@@ -259,30 +306,20 @@ function ExerciseGoalSection({ target, nonce = 0 }: { target: number; nonce?: nu
 
 // ── Trends ─────────────────────────────────────────────────────────────
 
-function TrendsPanel({ profile }: { profile: Profile | null }) {
+function TrendsPanel({ profile, nonce }: { profile: Profile | null; nonce: number }) {
   const [weights, setWeights] = useState<WeightEntry[]>([]);
-  const [input, setInput] = useState("");
 
   const reload = async () => {
     const repo = await getRepository();
     setWeights(await repo.listWeights());
   };
+  // Again on every change: weigh-ins can be deleted in Settings above this
+  // screen, or arrive from another device.
   useEffect(() => {
-    reload();
-  }, []);
+    void reload();
+  }, [nonce]);
 
   const units = profile?.units ?? "metric";
-
-  const add = async () => {
-    const shown = Number(input);
-    if (!Number.isFinite(shown) || shown <= 0) return;
-    const kg = weightToKg(shown, units);
-    const repo = await getRepository();
-    // Store kg to 2 decimals so a 1-decimal lb entry (0.1 lb ≈ 0.045 kg) round-trips.
-    await repo.upsertWeight({ date: todayISO(), weightKg: Math.round(kg * 100) / 100 });
-    setInput("");
-    await reload();
-  };
 
   // Graceful "last known weight": newest weigh-in, else the plan/profile weight;
   // only truly empty when neither exists (then a prompt, never a bare dash).
@@ -312,7 +349,7 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
                   {changeDisplay} {weightUnit(units)} overall
                 </span>
               )}
-              {profile && (
+              {profile && !profile.placeholderStats && (
                 <span className="muted">
                   BMI {bmi({ ...profile, weightKg: latest?.weightKg ?? profile.weightKg })}
                 </span>
@@ -325,19 +362,7 @@ function TrendsPanel({ profile }: { profile: Profile | null }) {
         )}
       </section>
 
-      <div className="row gap weigh-in">
-        <input
-          className="text-input"
-          type="number"
-          inputMode="decimal"
-          placeholder={`Today's weight (${weightUnit(units)})`}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-        />
-        <button className="btn primary" disabled={!input} onClick={add}>
-          Log
-        </button>
-      </div>
+      <WeighIn units={units} onLogged={() => void reload()} />
 
       {weights.length > 0 && (
         <ul className="weight-list">

@@ -29,6 +29,7 @@ import type {
   WorkoutSession,
 } from "../types";
 import { getAccessToken, isHostAuthAvailable } from "../bridge/host";
+import { storeAgreement } from "../features/healthConsent";
 
 /** Fields the caller supplies when logging; id + loggedAt are assigned here. */
 export type NewDiaryEntry = Omit<DiaryEntry, "id" | "loggedAt">;
@@ -60,10 +61,15 @@ export interface Repository {
   /** Replace the stored profile wholesale. */
   saveProfile(profile: Profile): Promise<void>;
 
+  /** Delete the stored profile, units included. Destructive; no undo. */
+  clearProfile(): Promise<void>;
+
   /** The active daily targets. Falls back to DEFAULT_GOALS, never null. */
   getGoals(): Promise<Goals>;
   /** Replace the stored daily targets wholesale. */
   saveGoals(goals: Goals): Promise<void>;
+  /** Delete the stored daily targets, so getGoals gives the defaults again. */
+  clearGoals(): Promise<void>;
 
   /** Diary entries for one calendar date (YYYY-MM-DD). */
   listDiary(date: string): Promise<DiaryEntry[]>;
@@ -123,7 +129,16 @@ export interface Repository {
   /** Remove a day's weigh-in. Idempotent. */
   removeWeight(date: string): Promise<void>;
 
+  /** Take in what other devices saved now, rather than at the next look. */
+  refresh(): Promise<void>;
+
   // ── History resets (settings → "Reset health data") ─────────────────
+  /** Whether anything at all is stored, on this device or in the account's file,
+   *  which is not taken in without the agreement. */
+  holdsAnything(): Promise<boolean>;
+  /** Whether everything deleted so far is gone from the account too. While it is
+   *  not, it is sent the next time the app is open and online. */
+  deletionsReachedAccount(): Promise<boolean>;
   /** Delete every diary entry. Destructive; no undo. */
   clearDiary(): Promise<void>;
   /** Delete the whole weight history. Destructive; no undo. */
@@ -243,7 +258,7 @@ async function buildRepository(): Promise<Repository> {
     }
   }
   const { MockRepository } = await import("./mockRepository");
-  const mock = new MockRepository();
+  const mock = new MockRepository(storeAgreement);
   await mock.init();
   if (import.meta.env.DEV) {
     // eslint-disable-next-line no-console

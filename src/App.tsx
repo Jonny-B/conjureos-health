@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Goals, MealType, Plan, Profile } from "./types";
+import type { Goals, MealType, Plan, Profile, SafetyIntake } from "./types";
 import { DEFAULT_GOALS } from "./types";
+import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
+import { tellPlanGone } from "./data/saveFailure";
 import { registerActions } from "./bridge/actions";
 import { onAgreementRequest } from "./bridge/agreement";
 import { AiConsentSheet } from "./components/AiConsentSheet";
@@ -28,6 +30,7 @@ import { removeNutritionSummary, writeNutritionSummary } from "./features/shared
 import {
   archivePlan,
   commitNewPlan,
+  latestPlan,
   loadPlan,
   modifyPlanInPlace,
   targetsToGoals,
@@ -37,6 +40,8 @@ import { DiaryScreen } from "./screens/DiaryScreen";
 import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
+import { planToShow } from "./features/plan/display";
+import { planTracksCalories } from "./features/plan/model";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
 import { PlanScreen } from "./screens/PlanScreen";
 import { JournalScreen } from "./screens/JournalScreen";
@@ -97,6 +102,8 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** Edit plan opens on the safety answers instead of its first step. */
+  const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
   // The meal the Add flow should default to when opened from a meal's "+".
   const [addMeal, setAddMeal] = useState<MealType>("breakfast");
@@ -116,9 +123,10 @@ export function App() {
   );
 
   /**
-   * Re-read everything a reset can have changed. Bumping `nonce` alone only
-   * makes mounted screens refetch THEIR data — the plan lives in App state, so
-   * clearing it left the Plan tab rendering a plan that no longer existed.
+   * Re-read everything a reset, or another device, can have changed. Bumping
+   * `nonce` alone only makes mounted screens refetch THEIR data — the plan lives
+   * in App state, so clearing it left the Plan tab rendering a plan that no
+   * longer existed.
    */
   const onDataCleared = useCallback(async () => {
     const repo = await getRepository();
@@ -128,6 +136,33 @@ export function App() {
     setPlan(existingPlan);
     setNonce((n) => n + 1);
   }, []);
+
+  // The app can stay open past midnight. If the person was on today, move to
+  // the new day, or what they log next goes to yesterday. A day they picked
+  // themselves stays.
+  const lastToday = useRef(date);
+  useEffect(() => {
+    const check = () => {
+      const was = lastToday.current;
+      const now = todayISO();
+      if (now === was) return;
+      lastToday.current = now;
+      setDate((d) => (d === was ? now : d));
+    };
+    const timer = setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, []);
+
+  // What another device or tab saved, taken in while this one is open.
+  useEffect(() => onStoreArrived(() => void onDataCleared()), [onDataCleared]);
 
   useEffect(() => {
     let alive = true;
@@ -226,6 +261,10 @@ export function App() {
   // The diary's rings read from the plan's targets when it tracks food, falling
   // back to the separately-stored goals otherwise.
   const effectiveGoals = useMemo(() => targetsToGoals(plan, goals), [plan, goals]);
+  // What the screens show of it, and whether there is a target at all: the
+  // safety check answers decide both, and outlive the plan.
+  const shownPlan = useMemo(() => planToShow(plan, profile), [plan, profile]);
+  const tracksCalories = planTracksCalories(plan, profile);
 
   const openAdd = useCallback(
     (meal: MealType, mode: AddMode = "search", returnTo: Tab = "diary") => {
@@ -276,12 +315,13 @@ export function App() {
   }, []);
 
   const onWizardComplete = useCallback(
-    async (created: Plan, body: WizardBody) => {
+    async (created: Plan, body: WizardBody, seen: Partial<SafetyIntake> | null) => {
       // Rebuilding over an existing plan: archive the outgoing one first so
       // history/insight survives (diary/weight/exercise history is separate and
       // untouched).
-      if (plan) await archivePlan(plan);
-      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals });
+      const stored = await latestPlan();
+      if (stored) await archivePlan(stored);
+      const res = await commitNewPlan(created, { body, currentProfile: profile, currentGoals: goals, seen });
       setPlan(res.plan);
       setProfile(res.profile);
       setGoals(res.goals);
@@ -291,28 +331,35 @@ export function App() {
       setNonce((n) => n + 1);
       setTab("diary");
     },
-    [plan, profile, goals],
+    [profile, goals],
   );
 
   // Edit-mode, non-forking change: modify the current plan in place (keep id,
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: { endDate?: string; durationWeeks?: number }) => {
-      if (!plan) return;
-      const res = await modifyPlanInPlace(plan, body, patch, {
-        currentProfile: profile,
-        currentGoals: goals,
-      });
-      setPlan(res.plan);
-      if (res.profile) setProfile(res.profile);
-      setGoals(res.goals);
+    async (body: WizardBody, patch: Parameters<typeof modifyPlanInPlace>[2], seen: Partial<SafetyIntake> | null) => {
+      if (!planEditor) return;
+      const stored = await latestPlan();
+      if (stored?.id === planEditor.id) {
+        const res = await modifyPlanInPlace(stored, body, patch, {
+          currentProfile: profile,
+          currentGoals: goals,
+          seen,
+        });
+        if (res.profile) setProfile(res.profile);
+        setGoals(res.goals);
+      }
+      // Another device may have ended or replaced it, and a save brings that in.
+      const now = await loadPlan();
+      setPlan(now);
+      if (now?.id !== planEditor.id) tellPlanGone(now);
       setPlanWizardOpen(false);
       setPlanEditor(null);
       setNonce((n) => n + 1);
       setTab("plan");
     },
-    [plan, profile, goals],
+    [planEditor, profile, goals],
   );
 
   /** Open the wizard to build a brand-new plan (no plan to edit). */
@@ -324,11 +371,18 @@ export function App() {
 
   /** Open the wizard in edit mode, prefilled from the active plan. */
   const editPlan = useCallback(() => {
-    if (!plan) return;
+    if (!shownPlan) return;
     setSettingsOpen(false);
-    setPlanEditor(plan);
+    setAtAnswers(false);
+    setPlanEditor(shownPlan);
     setPlanWizardOpen(true);
-  }, [plan]);
+  }, [shownPlan]);
+
+  /** From what the Plan tab says of them: to the plan's safety answers. */
+  const openPlanAnswers = useCallback(() => {
+    editPlan();
+    setAtAnswers(true);
+  }, [editPlan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -361,6 +415,7 @@ export function App() {
       <HealthConsentGate
         withdrawalNotSaved={withdrawalNotSaved}
         onRetryWithdrawal={saveWithdrawal}
+        onDataCleared={onDataCleared}
         onAgree={() => {
           setWithdrawalNotSaved(false);
           void recordHealthConsent();
@@ -375,11 +430,13 @@ export function App() {
   if (ready && planWizardOpen) {
     return (
       <div className="app">
+        <SaveFailedNotice />
         <main className="screen">
           <WizardScreen
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
               setPlanEditor(null);
@@ -394,7 +451,11 @@ export function App() {
 
   const planBanner =
     ready && !plan && !planBannerDismissed ? (
-      <PlanBanner onOpen={() => setPlanWizardOpen(true)} onDismiss={() => setPlanBannerDismissed(true)} />
+      <PlanBanner
+        tracksCalories={tracksCalories}
+        onOpen={() => setPlanWizardOpen(true)}
+        onDismiss={() => setPlanBannerDismissed(true)}
+      />
     ) : null;
 
   const diaryScreen = (
@@ -404,7 +465,8 @@ export function App() {
       onMutated={() => setNonce((n) => n + 1)}
       banner={planBanner}
       nonce={nonce}
-      plan={plan}
+      plan={shownPlan}
+      tracksCalories={tracksCalories}
       profile={profile}
       onChangeDate={setDate}
       onOpenMeal={openMeal}
@@ -479,10 +541,12 @@ export function App() {
           <PlanScreen
             nonce={nonce}
             profile={profile}
-            plan={plan}
+            plan={shownPlan}
+            tracksCalories={tracksCalories}
             goals={effectiveGoals}
             onPlanChange={setPlan}
             onEditPlan={editPlan}
+            onChangeAnswers={openPlanAnswers}
             onStartPlan={startNewPlan}
           />
         ) : tab === "exercise" ? (

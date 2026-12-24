@@ -15,6 +15,8 @@ interface VFSBridge {
   ls: (path: string) => Promise<string[]>;
   mkdir: (path: string) => Promise<void>;
   rm: (path: string) => Promise<void>;
+  /** The host's only; there is no in-memory stand-in. */
+  stat?: (path: string) => Promise<{ size: number; modifiedAt: string }>;
 }
 
 declare global {
@@ -83,6 +85,17 @@ export const vfs: VFSBridge = {
     memStore.delete(path);
   },
 };
+
+/** Delete a file. One that was never there, or that something else took away
+ *  first, is not a failure. */
+export async function removeFile(path: string): Promise<void> {
+  if (!(await vfs.exists(path))) return;
+  try {
+    await vfs.rm(path);
+  } catch (err) {
+    if (await vfs.exists(path)) throw err;
+  }
+}
 
 /** Read + JSON.parse, returning `fallback` on any miss/parse error. */
 export async function readJson<T>(path: string, fallback: T): Promise<T> {

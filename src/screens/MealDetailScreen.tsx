@@ -5,6 +5,8 @@ import {
   isVolume,
   servingRatio,
   toServings,
+  shownAmount,
+  storedQuantity,
   unitsFor,
   UNIT_LABELS,
   type AmountUnit,
@@ -12,13 +14,14 @@ import {
 import { parseServingGrams } from "../features/foods/serving";
 import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository } from "../data/repository";
-import { entryMacros, isAiEstimate } from "../features/diary";
+import { ENTRY_GONE, entryMacros, isAiEstimate } from "../features/diary";
 import { recentFoodsForMeal, type RecentFood } from "../features/recentFoods";
 import { groupEntries, suggestGroupName } from "../features/grouping";
 import { BarcodeIcon, CheckIcon, DiamondIcon, EditIcon, SearchIcon, TrashIcon } from "../components/icons";
 import { AiEstimateBadge } from "../components/AiEstimateBadge";
 import { useScrollLock } from "../hooks/useScrollLock";
 import { NumberField } from "../components/NumberField";
+import { useDialog } from "../hooks/useDialog";
 
 interface Props {
   date: string;
@@ -49,6 +52,10 @@ export const MIN_QTY = 0.1;
  *  purpose — this is a scannable shortcut list, not an archive. */
 const HISTORY_DAYS = 7;
 const HISTORY_LIMIT = 10;
+
+/** Brings a message into sight when it appears: on a small phone the end of the
+ *  form is below the fold, and Save looked dead. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 
 export function MealDetailScreen({
   date,
@@ -286,9 +293,11 @@ function GroupNameSheet({
     }
   };
 
+  const { layer, dialog } = useDialog("Name this group", onCancel, busy);
+
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Name this group" onClick={onCancel}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet" {...dialog}>
         <div className="sheet-head">
           <h2>Name this group</h2>
         </div>
@@ -512,29 +521,24 @@ function EntryEditModal({
     setError(null);
     const food: FoodItem = {
       ...entry.food,
-      name: trimmed.slice(0, 80),
+      name: trimmed.slice(0, 200),
       servingSize: serving.trim() || entry.food.servingSize,
       ...(servingGrams ? { servingGrams: Math.round(servingGrams * 10) / 10 } : {}),
-      perServing: {
-        ...macros,
-        calories: Math.max(0, Math.round(macros.calories)),
-        protein: Math.max(0, Math.round(macros.protein)),
-        carbs: Math.max(0, Math.round(macros.carbs)),
-        fat: Math.max(0, Math.round(macros.fat)),
-      },
+      // As shown in the boxes: rounding here would change numbers nobody typed.
+      perServing: macros,
     };
     if (!servingGrams) delete food.servingGrams;
     try {
       const repo = await getRepository();
+      if (!(await repo.getDiaryEntry(entry.id))) {
+        setError(ENTRY_GONE);
+        setBusy(false);
+        return;
+      }
       await repo.updateDiaryEntry(entry.id, {
         food,
         meal,
-        // 2dp, not quarters: the steppers move in 0.25s but a TYPED 0.3 or 1.75
-        // should survive the save rather than snapping to the nearest quarter.
-        // A typed weight keeps gram precision instead.
-        quantity: inServings
-          ? Math.max(MIN_QTY, Math.round((qty ?? MIN_QTY) * 100) / 100)
-          : Math.max(0.001, Math.round(q * 1000) / 1000),
+        quantity: q === entry.quantity ? q : storedQuantity(q),
       });
       onSaved();
     } catch {
@@ -559,12 +563,14 @@ function EntryEditModal({
 
   const total = (v: number) => Math.round(v * q);
 
+  const { layer, dialog, close } = useDialog("Edit item", onClose, busy);
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet entry-edit" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet entry-edit" {...dialog}>
         <header className="sheet-head">
           <h2>Edit item</h2>
-          <button className="link-btn" onClick={onClose}>
+          <button className="link-btn" onClick={close}>
             Cancel
           </button>
         </header>
@@ -594,7 +600,7 @@ function EntryEditModal({
                   decimal quantity could never be entered. */}
               <NumberField
                 className="qty-input"
-                value={qty}
+                value={qty === undefined ? undefined : shownAmount(qty)}
                 onChange={setQty}
                 min={inServings ? MIN_QTY : 0}
                 max={inServings ? 99 : 9999}
@@ -644,7 +650,11 @@ function EntryEditModal({
             This entry: <strong>{total(macros.calories)} cal</strong> · {total(macros.protein)} g protein ·{" "}
             {total(macros.carbs)} g carbs · {total(macros.fat)} g fat
           </div>
-          {error && <div className="notice notice-error">{error}</div>}
+          {error && (
+            <div className="notice notice-error" role="alert" ref={intoView}>
+              {error}
+            </div>
+          )}
         </div>
 
         <footer className="sheet-foot entry-edit-foot">
@@ -672,14 +682,14 @@ function MacroBox({
   return (
     <label className="macro-edit plain">
       <span className="macro-edit-label">{label}</span>
-      <input
+      <NumberField
         className="macro-edit-input"
         aria-label={label}
-        inputMode="decimal"
-        type="text"
-        value={value === 0 ? "" : String(value)}
+        value={value || undefined}
         placeholder="0"
-        onChange={(e) => onChange(Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)}
+        min={0}
+        decimals={1}
+        onChange={(n) => onChange(n ?? 0)}
       />
     </label>
   );

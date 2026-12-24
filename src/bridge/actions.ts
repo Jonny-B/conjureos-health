@@ -87,7 +87,7 @@ import type { FoodItem, Macros, MealType, Profile, WorkoutSession } from "../typ
 import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository, type Repository } from "../data/repository";
 import { parseMeal } from "../features/naturalLanguage";
-import { buildDayView, isAiEstimate, shiftDate, todayISO } from "../features/diary";
+import { buildDayView, happenedAt, isAiEstimate, shiftDate, todayISO } from "../features/diary";
 import {
   buildSleepEntry,
   formatSleep,
@@ -329,9 +329,10 @@ function clockOf(iso: string | undefined): string | undefined {
   return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
 }
 
-/** `{ time }` for a record with a readable timestamp, else nothing. */
-function timed(iso: string | undefined): { time?: string } {
-  const time = clockOf(iso);
+/** `{ time }` for a record with a readable timestamp, else nothing. Given the
+ *  record's date, one added to the day later has no time either. */
+function timed(iso: string | undefined, date?: string): { time?: string } {
+  const time = iso && date && !happenedAt(iso, date) ? undefined : clockOf(iso);
   return time ? { time } : {};
 }
 
@@ -821,6 +822,13 @@ async function dayNutrition(raw?: unknown): Promise<{
   };
 }
 
+/** The days an average may count: today is not over, so it stays out unless
+ *  there is nothing else. */
+function fullDays<T extends { date: string }>(days: T[]): T[] {
+  const before = days.filter((d) => d.date !== todayISO());
+  return before.length ? before : days;
+}
+
 /**
  * Daily nutrition totals over a recent window, oldest first — for anything
  * that wants a trend rather than a single day. Capped at two weeks: a caller
@@ -842,14 +850,16 @@ async function recentNutrition(raw?: unknown): Promise<{
     consumed: s.consumed,
     exerciseCalories: s.exerciseCalories,
   }));
-  const logged = out.filter((d) => d.consumed.calories > 0);
+  const withFood = out.filter((d) => d.consumed.calories > 0);
+  const logged = fullDays(withFood);
   const avg = (k: keyof Macros) =>
     logged.length ? logged.reduce((n, d) => n + d.consumed[k], 0) / logged.length : 0;
   return {
     days: out,
     value: logged.length
       ? `${cal(avg("calories"))} and ${Math.round(avg("protein"))} g protein a day on average, ` +
-        `over the ${plural(logged.length, "day")} with food logged in the last ${days}`
+        `over the ${plural(logged.length, "day")} with food logged in the last ${days}` +
+        (logged.length < withFood.length ? ", not counting today" : "")
       : `Nothing logged in the last ${plural(days, "day")}`,
   };
 }
@@ -952,7 +962,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
       kind: "food",
       id: e.id,
       label: e.food.name,
-      ...timed(e.loggedAt),
+      ...timed(e.loggedAt, date),
       meal: e.meal,
       quantity: e.quantity,
       servingSize: e.food.servingSize,
@@ -961,7 +971,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
     });
   }
   for (const w of water) {
-    entries.push({ kind: "water", id: w.id, label: "Water", ...timed(w.loggedAt), ml: w.ml });
+    entries.push({ kind: "water", id: w.id, label: "Water", ...timed(w.loggedAt, date), ml: w.ml });
   }
   for (const n of sleep) {
     entries.push({
@@ -978,7 +988,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
       kind: "symptom",
       id: s.id,
       label: s.label,
-      ...timed(s.loggedAt),
+      ...timed(s.loggedAt, date),
       ...(s.severity !== undefined ? { severity: s.severity } : {}),
     });
   }
@@ -990,7 +1000,7 @@ async function dayEntries(raw?: unknown): Promise<{ date: string; entries: DayEn
       kind: "workout",
       id: s.id,
       label: s.workoutName ?? "Workout",
-      ...timed(s.completedAt),
+      ...timed(s.completedAt, date),
       calories: s.caloriesBurned ?? 0,
       ...(s.durationSec ? { durationMin: Math.round(s.durationSec / 60) } : {}),
       origin,
@@ -1121,8 +1131,7 @@ async function findFood(raw?: unknown): Promise<{ foods: FoundFood[]; value: str
     const code = asString(p.barcode, "barcode", 20).replace(/[\s-]/g, "");
     if (!/^\d{6,14}$/.test(code)) throw new Error("params.barcode must be 6 to 14 digits");
     asked = `barcode ${code}`;
-    // No scan-attempt log: the user didn't scan anything here.
-    const hit = await lookupBarcode(code, undefined, { log: false });
+    const hit = await lookupBarcode(code);
     found = hit ? [hit] : [];
   } else {
     const query = asString(p.query, "query", 80);
@@ -1141,7 +1150,9 @@ async function findFood(raw?: unknown): Promise<{ foods: FoundFood[]; value: str
   if (found.length === 0 && missing) {
     throw new Error(`${missing} did not answer, so the search for ${asked} could not finish. Try again in a minute.`);
   }
-  const foods: FoundFood[] = found.map((f) => ({
+  // A food whose calories nobody knows is left out rather than passed on as 0.
+  const priced = found.filter((f) => !f.caloriesUnknown);
+  const foods: FoundFood[] = priced.map((f) => ({
     name: f.name,
     ...(f.brand ? { brand: f.brand } : {}),
     servingSize: f.servingSize,
@@ -1156,7 +1167,9 @@ async function findFood(raw?: unknown): Promise<{ foods: FoundFood[]; value: str
     value: top
       ? `${top.brand ? `${top.brand} ` : ""}${top.name}: ${cal(top.calories)} per ${top.servingSize} (from ${SOURCE_NAMES[top.source]})` +
         (missing ? `. ${missing} did not answer, so some foods may be missing.` : "")
-      : `No food found for ${asked}`,
+      : found.length > 0
+        ? `Calories are not known for what was found for ${asked}`
+        : `No food found for ${asked}`,
   };
 }
 
@@ -1490,7 +1503,8 @@ interface WellbeingSymptom {
   label: string;
   /** 1-5, when the user picked one. */
   severity?: number;
-  /** HH:MM local, so "always in the evening" is answerable. */
+  /** HH:MM local, so "always in the evening" is answerable. 00:00 when no
+   *  time is known; callers rely on it being there. */
   at: string;
 }
 
@@ -1524,7 +1538,7 @@ async function wellbeingFor(date: string): Promise<WellbeingDay> {
     waterMl: water.reduce((sum, w) => sum + w.ml, 0),
     sleepMinutes: sleep.reduce((sum, n) => sum + sleepMinutes(n), 0),
     symptoms: symptoms.slice(0, 20).map((sym) => {
-      const out: WellbeingSymptom = { label: sym.label, at: clockOf(sym.loggedAt) ?? "00:00" };
+      const out: WellbeingSymptom = { label: sym.label, at: timed(sym.loggedAt, date).time ?? "00:00" };
       if (sym.severity !== undefined) out.severity = sym.severity;
       return out;
     }),
@@ -1563,7 +1577,7 @@ async function recentWellbeing(raw?: unknown): Promise<{ days: WellbeingDay[]; v
   const repo = await getRepository();
   const [days, units] = await Promise.all([Promise.all(dates.map(wellbeingFor)), unitsPref(repo)]);
   const slept = days.filter((d) => d.sleepMinutes > 0);
-  const drank = days.filter((d) => d.waterMl > 0);
+  const drank = fullDays(days.filter((d) => d.waterMl > 0));
   const parts: string[] = [];
   if (slept.length) {
     parts.push(`slept ${formatSleep(Math.round(slept.reduce((s, d) => s + d.sleepMinutes, 0) / slept.length))} a night`);
@@ -1572,11 +1586,14 @@ async function recentWellbeing(raw?: unknown): Promise<{ days: WellbeingDay[]; v
     parts.push(`drank ${fmtWater(drank.reduce((s, d) => s + d.waterMl, 0) / drank.length, units)} a day`);
   }
   const symptomCount = days.reduce((s, d) => s + d.symptoms.length, 0);
-  if (symptomCount) parts.push(plural(symptomCount, "symptom"));
+  const said = [
+    ...(parts.length ? [`on average ${parts.join(", ")}`] : []),
+    ...(symptomCount ? [`${plural(symptomCount, "symptom")} in all`] : []),
+  ];
   return {
     days,
-    value: parts.length
-      ? `Over the last ${plural(n, "day")}, on average: ${parts.join(", ")}`
+    value: said.length
+      ? `Over the last ${plural(n, "day")}: ${said.join("; ")}`
       : `Nothing logged in the last ${plural(n, "day")}`,
   };
 }

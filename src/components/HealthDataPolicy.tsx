@@ -24,6 +24,7 @@
  */
 
 import { AI_FEATURES, DISCLOSURE_SENDS, DISCLOSURE_WITHHOLDS } from "../features/aiConsent";
+import { useDialog } from "../hooks/useDialog";
 
 /**
  * Last material revision. Shown so a reader can tell what they agreed to.
@@ -48,13 +49,18 @@ import { AI_FEATURES, DISCLOSURE_SENDS, DISCLOSURE_WITHHOLDS } from "../features
  * that ConjureOS Chat and its orchestrator use Conjure Health data only under
  * this agreement, and withdrawing it stops them. The paragraph that called
  * that a separate choice is replaced.
+ *
+ * 2026-12-23 is one (DISCLOSURE_VERSION 5): where symptom and sleep notes are
+ * kept, a plan made without the AI after the safety check, and the latest
+ * weight for Ask Health.
  */
-export const POLICY_UPDATED = "2026-11-04";
+export const POLICY_UPDATED = "2026-12-23";
 
 export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
+  const { layer, dialog } = useDialog("Consumer Health Data Privacy", onClose);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet policy" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet policy" {...dialog}>
         <header className="sheet-head">
           <h2>Consumer Health Data Privacy</h2>
         </header>
@@ -119,9 +125,10 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
           <p>
             <strong>Barcodes and food search</strong> look up the food in the shared ConjureOS
             food database, then in Open Food Facts and USDA FoodData Central. Only the barcode or
-            the search words are sent, nothing about you. If you add a food to the shared
-            database, it is linked to your account so we can stop abuse; other people can find
-            the food, but never see who added it.
+            the search words are sent, nothing about you. When you correct a food, or save one
+            read from a photo of its package, it is also sent to the shared database and linked
+            to your account so we can stop abuse. Other people see it only if we approve it, and
+            never see who added it.
           </p>
 
           <h4>To other apps on ConjureOS, when you allow them</h4>
@@ -210,8 +217,16 @@ export function HealthDataPolicy({ onClose }: { onClose: () => void }) {
               again you agree again. Withdrawing cannot recall something already sent.
             </li>
             <li>
-              You can delete your journal, all of it or one kind at a time, in Settings →
-              Reset health data. Deleting is permanent.
+              In Settings → Reset health data you can delete your journal, one kind at a time or
+              all of it, or delete everything: your journal, plan, profile and saved foods.
+              Deleting is permanent: it leaves the app at once, and ConjureOS's storage within
+              about a week. The record of what you agreed to is kept, and so is any food
+              you sent to the shared food database.
+            </li>
+            <li>
+              Your safety check answers stay with your profile when you clear or replace a plan,
+              so that the app never sets a calorie target they rule out. Answering again, in Edit
+              plan or when you build a new one, changes them, and Delete everything removes them.
             </li>
             <li>
               To ask what we hold about you, get a copy of it, or delete it along with your

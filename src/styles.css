@@ -961,6 +961,11 @@ body {
 .food-result:disabled {
   opacity: 0.5;
 }
+/* The end of a food's name ("raw", "cooked") is what tells it apart. */
+.food-result .entry-name,
+.history-item .entry-name {
+  white-space: normal;
+}
 .parsed-list {
   list-style: none;
   margin: 0;
@@ -1304,6 +1309,7 @@ body {
 }
 .qty-input {
   flex: 1;
+  min-width: 0;
   text-align: center;
   background: var(--bg-2);
   border: 1px solid var(--line);
@@ -1583,6 +1589,10 @@ html.modal-open .screen {
   display: flex;
   flex-direction: column;
   animation: sheet-up var(--cui-duration-slow) var(--cui-ease-out);
+}
+/* Focus moves here when it opens; the ring belongs on the controls. */
+[role="dialog"]:focus {
+  outline: none;
 }
 @keyframes sheet-up {
   from {

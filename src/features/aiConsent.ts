@@ -126,8 +126,20 @@ export const AI_FEATURES: readonly string[] = [
  * about health, and sends them to an AI. The wording names that, so Chat is
  * behind this agreement too, and everyone who agreed to v3 is asked once
  * more. Until they agree again Chat reads nothing from this app.
+ *
+ * v5 (2026-12-23, bug hunt D8 H4, H6, H24): v4 said symptom and sleep notes
+ * stay on the device, and they are kept in the person's ConjureOS account. In
+ * the same revision, someone the safety check gates gets a plan made in the
+ * app, so building it sends nothing; Ask Health and Find patterns are told
+ * that they have no calorie target and why, instead of an old goal; and Ask
+ * Health is sent the latest weigh-in, however old, not the plan's weight.
+ * The no-calorie-target line was corrected in review before v5 shipped, so it
+ * stays v5: the answers outlive the plan, and so does what is said of them.
+ *
+ * The version package.json declares (`conjureos.aiAgreement.version`) is this
+ * one: ConjureOS reads it to tell whether an agreement on file still counts.
  */
-export const DISCLOSURE_VERSION = 4;
+export const DISCLOSURE_VERSION = 5;
 
 /**
  * Exactly what leaves the device, in the order the sheet shows it. Kept as
@@ -139,23 +151,26 @@ export const DISCLOSURE_VERSION = 4;
  * rather than averaged into something vaguer than either: Find patterns sends
  * a range you pick, Ask Health always sends today plus the 2 days before (see
  * features/ask/ask.ts). The plan line is `buildUserPrompt` in
- * features/plan/generate.ts: its `Mode:` is the kind of plan, and
- * `logging_only` is the safety gate's (features/safety/intakeGate.ts), so the
- * line says what picks it; the food lines are the prompts in
+ * features/plan/generate.ts, and the plan `createPlan` makes without the AI
+ * for someone the safety check gates (features/safety/intakeGate.ts); the
+ * no-calorie-target line is `NO_TARGET_NOTE` in features/ask/ask.ts; the food
+ * lines are the prompts in
  * features/naturalLanguage.ts, features/foods/labelParse.ts and
  * features/foods/frontParse.ts, and `estimateNutrition` / `logFood` in
  * bridge/actions.ts.
  */
 export const DISCLOSURE_SENDS: string[] = [
-  "Building a plan: your goal in your words, the plan's length, and the kind of plan, which says whether it counts calories (one that does not is the kind picked for someone under 18, pregnant or recently postpartum, or with a heart condition); for a plan that counts calories, also your height, weight, goal weight, age and sex",
+  "Building a plan: your goal in your words, the plan's length, and your height, weight, goal weight, age and sex. If your safety check answers mean a plan without a calorie target, the plan is made in this app and nothing is sent.",
   "Adding food from a description: the words you type",
   "Adding food from a photo: the photo of your meal, or of a package's label or front, with the barcode if you scanned one",
   "Food estimates for ConjureOS's assistant and other apps: the food or the ingredients they name, when one of them asks Conjure Health for an estimate",
-  "ConjureOS Chat, when you ask it about your health: the diary, water, sleep, symptoms (name, severity and time), weigh-ins and workouts it reads to answer, and your 14-day food summary. Symptom and sleep notes stay on this device.",
+  "ConjureOS Chat, when you ask it about your health: the diary, water, sleep, symptoms (name, severity and time), weigh-ins and workouts it reads to answer, and your 14-day food summary. The notes you type on symptoms and sleep are kept with your journal in your ConjureOS account, and are not sent.",
   "Find patterns: the dates in the range you asked about",
   "Ask Health: today in full, plus daily totals from the 2 days before",
   "For Find patterns and Ask Health, daily totals: calories, protein, water, sleep length, exercise calories",
-  "For Find patterns and Ask Health, your weight on days you recorded one, and your goal (losing, gaining, or maintaining)",
+  "For Find patterns and Ask Health, your weight on days you recorded one",
+  "Ask Health: your latest weight, and your goal (losing, gaining, or maintaining)",
+  "For Find patterns and Ask Health, if your safety check answers rule out a calorie target: that you are under 18, pregnant or recently postpartum, or have a heart condition, without saying which",
   "Symptoms you logged, with the severity you picked (Find patterns also sends the time of day)",
   "The names of foods you ate (up to 12 a day for Find patterns; up to 25 for today, with Ask Health)",
 ];
@@ -181,9 +196,9 @@ export const DISCLOSURE_WITHHOLDS: string[] = [
   "Your name, email, or account details",
   "The free-text note on a symptom, unless you turn that on below",
   "Building a plan, adding food, and food estimates: your food diary, symptoms, sleep, water and past weigh-ins",
-  "Building a plan: your safety check answers, beyond the kind of plan they pick",
+  "Building a plan: your safety check answers",
   "Find patterns: anything outside the range you asked about",
-  "Ask Health: anything from more than 2 days before today",
+  "Ask Health: anything from more than 2 days before today, except your latest weight",
 ];
 
 /**

@@ -96,7 +96,7 @@ beforeEach(async () => {
   complete.mockReset();
   for (const k of Object.keys(files)) delete files[k];
   profile = {
-    sex: "female", age: 34, heightCm: 168, weightKg: 70, activityLevel: "moderate",
+    sex: "male", age: 34, heightCm: 168, weightKg: 70, activityLevel: "moderate",
     direction: "lose", units: "metric",
   };
   diary = [];
@@ -379,6 +379,72 @@ describe("the plan builder", () => {
     await settle(BUILD_MS);
     expect(container.textContent).not.toContain("A steady plan for you.");
     expect(findButton("Start plan")).toBeUndefined();
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Live finding L4: each of these is paid for by the call. */
+describe("a double click", () => {
+  async function doubleClick(text: string, ms = 0) {
+    const b = button(text);
+    act(() => b.click());
+    act(() => b.click());
+    await settle(ms);
+  }
+
+  it("builds one plan, and regenerates one, and saves one", async () => {
+    complete.mockImplementation(async () => PLAN);
+    await agree();
+    const { WizardScreen } = await import("./WizardScreen");
+    let saved!: () => void;
+    const onComplete = vi.fn(() => new Promise<void>((r) => (saved = r)));
+    await render(<WizardScreen onComplete={onComplete} profile={profile} />);
+    await click("I understand");
+    await click("Continue");
+    await click("Continue");
+    await doubleClick("Build my plan", 1200);
+    expect(complete).toHaveBeenCalledTimes(1);
+    await click("Tweak it");
+    await doubleClick("Regenerate", 1200);
+    expect(complete).toHaveBeenCalledTimes(2);
+    await doubleClick("Start plan");
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    saved();
+  });
+
+  it("reads a package once", async () => {
+    complete.mockImplementation(async () => LABEL);
+    await agree();
+    const { PackageCapture } = await import("../components/PackageCapture");
+    const parsed = vi.fn();
+    await render(<PackageCapture onParsed={parsed} onCancel={() => {}} />);
+    await click("Add Nutrition label");
+    await click("Shutter");
+    await doubleClick("Read the label");
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(parsed).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks what was typed, once, and not the suggestion too", async () => {
+    const { AskHealthCard } = await import("../components/AskHealthCard");
+    const onAsk = vi.fn();
+    await render(<AskHealthCard onAsk={onAsk} />);
+    await typeInto(container.querySelector("input")!, "Is oat milk any good?");
+    await doubleClick("Ask");
+    // No agreement: the sheet holds the question that was typed.
+    await click("Send and ask");
+    expect(onAsk.mock.calls).toEqual([["Is oat milk any good?"]]);
+    await typeInto(container.querySelector("input")!, "And rye bread?");
+    await doubleClick("Ask");
+    expect(onAsk.mock.calls.slice(1)).toEqual([["And rye bread?"]]);
+  });
+
+  it("estimates a described meal once", async () => {
+    complete.mockImplementation(async () => MEAL);
+    await agree();
+    await addFood();
+    await typeInto(container.querySelector("textarea")!, "two eggs");
+    await doubleClick("Estimate");
     expect(complete).toHaveBeenCalledTimes(1);
   });
 });

@@ -171,7 +171,8 @@ const call = (name: string, params?: unknown) => {
 const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const today = () => iso(new Date());
-const yesterday = () => iso(new Date(Date.now() - 86_400_000));
+const daysAgo = (n: number) => iso(new Date(Date.now() - n * 86_400_000));
+const yesterday = () => daysAgo(1);
 
 const food = (name: string, calories: number, extra: Partial<FoodItem> = {}): FoodItem => ({
   id: name,
@@ -574,12 +575,22 @@ describe("nutrition reads", () => {
     expect(t.value).toMatch(/^2,000 cal a day: 120 g protein/);
   });
 
-  it("averages the logged days of a recent window", async () => {
-    seedFood("a", "Toast", 1000);
+  // Bug hunt D8 H30: a breakfast counted as a whole day pulled the average down.
+  it("averages the logged days of a recent window, leaving today's part day out", async () => {
+    seedFood("a", "Toast", 200);
     seedFood("b", "Soup", 1500, { date: yesterday() });
+    seedFood("c", "Stew", 2000, { date: daysAgo(2) });
     const res = (await call("recentNutrition", { days: 3 })) as { days: unknown[]; value: string };
     expect(res.days).toHaveLength(3);
-    expect(res.value).toMatch(/^1,250 cal and 10 g protein a day on average, over the 2 days/);
+    expect(res.value).toBe(
+      "1,750 cal and 10 g protein a day on average, over the 2 days with food logged in the last 3, not counting today",
+    );
+  });
+
+  it("uses today when nothing else was logged", async () => {
+    seedFood("a", "Toast", 200);
+    const res = (await call("recentNutrition", { days: 3 })) as { value: string };
+    expect(res.value).toMatch(/^200 cal .* over the 1 day with food logged in the last 3$/);
   });
 
   it("refuses an explicit days: 0 rather than defaulting to 7", async () => {
@@ -674,10 +685,10 @@ describe("estimateNutrition", () => {
 });
 
 describe("findFood", () => {
-  it("looks a barcode up without logging a scan the user never made", async () => {
+  it("looks a barcode up", async () => {
     lookupBarcode.mockResolvedValueOnce(food("Greek yogurt", 146, { source: "openfoodfacts", brand: "Fage", barcode: "5200435000027" }));
     const res = (await call("findFood", { barcode: "5200435000027" })) as { foods: { name: string }[]; value: string };
-    expect(lookupBarcode).toHaveBeenCalledWith("5200435000027", undefined, { log: false });
+    expect(lookupBarcode).toHaveBeenCalledWith("5200435000027");
     expect(res.foods[0]).toMatchObject({ name: "Greek yogurt", brand: "Fage", calories: 146, source: "openfoodfacts" });
     expect(res.value).toBe("Fage Greek yogurt: 146 cal per 1 serving (from Open Food Facts)");
   });
@@ -723,6 +734,16 @@ describe("findFood", () => {
     await expect(call("findFood", { query: "kind bar" })).rejects.toThrow(
       'Open Food Facts did not answer, so the search for "kind bar" could not finish. Try again in a minute.',
     );
+  });
+
+  it("leaves out a food whose calories nobody knows, rather than calling it 0 (bug hunt D8 H1)", async () => {
+    const blank = { ...food("Mystery", 0, { source: "usda" }), caloriesUnknown: true };
+    searchFoods.mockResolvedValueOnce({ foods: [blank, food("Rolled oats", 150, { source: "usda" })], unanswered: [] });
+    const some = (await call("findFood", { query: "oatmeal" })) as { foods: { name: string }[] };
+    expect(some.foods.map((f) => f.name)).toEqual(["Rolled oats"]);
+    searchFoods.mockResolvedValueOnce({ foods: [blank], unanswered: [] });
+    const none = (await call("findFood", { query: "oatmeal" })) as { value: string };
+    expect(none.value).toBe('Calories are not known for what was found for "oatmeal"');
   });
 
   it("refuses a malformed barcode, or both inputs at once", async () => {
@@ -1053,7 +1074,20 @@ describe("wellbeing reads never carry the symptom note", () => {
     expect(res.days).toHaveLength(3);
     expect(JSON.stringify(res)).not.toContain("secret");
     expect(JSON.stringify(res)).toContain("Headache");
-    expect(res.value).toBe("Over the last 3 days, on average: 1 symptom");
+    expect(res.value).toBe("Over the last 3 days: 1 symptom in all");
+  });
+
+  // Bug hunt D8 H30.
+  it("averages water over whole days and gives symptoms as a total", async () => {
+    const at = new Date().toISOString();
+    [
+      [0, 200],
+      [1, 1000],
+      [2, 2000],
+    ].forEach(([n, ml]) => db.water.push({ id: `w${n}`, date: daysAgo(n!), ml: ml!, loggedAt: at }));
+    [0, 1, 2].forEach((n) => db.symptoms.push({ id: `s${n}`, date: daysAgo(n), loggedAt: at, label: "Headache" }));
+    const res = (await call("recentWellbeing", { days: 3 })) as { value: string };
+    expect(res.value).toBe("Over the last 3 days: on average drank 1500 ml a day; 3 symptoms in all");
   });
 
   it("totals water and sleep for the day", async () => {
@@ -1161,7 +1195,7 @@ describe("a read made for a model needs the AI agreement", () => {
   });
 
   it("refuses when the person refused", async () => {
-    await vfsMod.vfs.write(aiConsent.AI_CONSENT_PATH, JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 4 }));
+    await vfsMod.vfs.write(aiConsent.AI_CONSENT_PATH, JSON.stringify({ refusedAt: "2026-11-01T09:00:00.000Z", version: 5 }));
     await expect(call("dayEntries", stamp(true))).rejects.toThrow(/NEEDS_CONSENT:/);
   });
 

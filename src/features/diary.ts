@@ -14,6 +14,14 @@ export function todayISO(d = new Date()): string {
   return `${y}-${m}-${day}`;
 }
 
+/**
+ * Whether a record's timestamp says when it happened. It is the moment the
+ * record was made, so one added to another day has no time of its own.
+ */
+export function happenedAt(timestamp: string, date: string): boolean {
+  return todayISO(new Date(timestamp)) === date;
+}
+
 /** Shift a YYYY-MM-DD date by whole days, returning a new YYYY-MM-DD. */
 export function shiftDate(dateISO: string, deltaDays: number): string {
   const [y, m, d] = dateISO.split("-").map(Number);
@@ -94,3 +102,6 @@ export function pctOf(consumed: number, goal: number): number {
   if (goal <= 0) return 0;
   return Math.max(0, Math.min(999, Math.round((consumed / goal) * 100)));
 }
+
+/** Said in an editor whose entry went while it was open: a save would do nothing. */
+export const ENTRY_GONE = "This entry was deleted while you had it open, so your changes were not saved.";

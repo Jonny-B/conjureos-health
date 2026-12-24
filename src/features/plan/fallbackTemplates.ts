@@ -18,7 +18,9 @@ const EAT_BETTER: GeneratedPlan = {
   summary: "A gentle 'eat better' plan: steady calories, more protein and produce, no crash dieting.",
   dailyCalorieTarget: SAFE_KCAL,
   goals: [
-    { label: `Stay around ${SAFE_KCAL} kcal`, kind: "nutrition", detail: String(SAFE_KCAL) },
+    // No number: the target shown beside it is the person's own, and moves
+    // when they edit the plan.
+    { label: "Stay close to your daily calorie target", kind: "nutrition" },
     { label: "Protein at every meal", kind: "nutrition" },
     { label: "Two servings of vegetables", kind: "habit" },
     { label: "A glass of water before each meal", kind: "habit" },

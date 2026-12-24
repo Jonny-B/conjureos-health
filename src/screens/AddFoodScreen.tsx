@@ -4,7 +4,9 @@ import type { FoodItem, MealType, Profile } from "../types";
 import {
   fromServings,
   isVolume,
+  shownAmount,
   stepFor,
+  storedQuantity,
   toServings,
   unitsFor,
   UNIT_LABELS,
@@ -55,6 +57,8 @@ import {
   SearchIcon,
   TrashIcon,
 } from "../components/icons";
+import { shorten } from "../features/shorten";
+import { useDialog } from "../hooks/useDialog";
 
 /** The three logging surfaces, each reached directly from a meal's buttons. */
 export type AddMode = "search" | "scan" | "ai";
@@ -124,20 +128,18 @@ export function AddFoodScreen({
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
 
   // A deep link's barcode opens that food's details, exactly as a scan would.
-  // Nothing is logged until the user taps Log. No scan-attempt record: the
-  // user didn't scan anything.
+  // Nothing is logged until the user taps Log.
   useEffect(() => {
     if (!initialBarcode) return;
     let alive = true;
-    const missed = `Nothing found for barcode ${initialBarcode}. Search for it, or add it yourself.`;
-    lookupBarcode(initialBarcode, undefined, { log: false })
+    lookupBarcode(initialBarcode)
       .then((food) => {
         if (!alive) return;
         if (food) setSelected({ food });
-        else setLinkNotice(missed);
+        else setLinkNotice(`Nothing found for barcode ${initialBarcode}. Search for it, or add it yourself.`);
       })
-      .catch(() => {
-        if (alive) setLinkNotice(missed);
+      .catch((err: unknown) => {
+        if (alive) setLinkNotice(err instanceof Error ? err.message : String(err));
       });
     return () => {
       alive = false;
@@ -170,11 +172,11 @@ export function AddFoodScreen({
       <FixFlow
         food={fixing.food}
         onFixed={async (food) => {
-          // Local first: the user's numbers win on their own device whatever
-          // the community DB decides to do with the submission.
-          if (food.barcode) await rememberCorrection(food.barcode, food);
+          // The user's numbers win for them, whatever the community DB decides
+          // to do with the submission.
+          const mine = await rememberCorrection(fixing.food, food);
           setFixing(null);
-          setSelected({ food });
+          setSelected({ food: mine });
         }}
         onCancel={() => setFixing(null)}
       />
@@ -274,6 +276,8 @@ function SearchMode({
   // passed off as "no matches" (conjureos-fitness#70).
   const [unanswered, setUnanswered] = useState<SearchProvider[]>([]);
   const [searching, setSearching] = useState(false);
+  // Bumped by Try again. A provider that answered is not asked twice.
+  const [asked, setAsked] = useState(0);
   const [recents, setRecents] = useState<RecentFood[]>([]);
   const [recipes, setRecipes] = useState<{ recipe: ListedRecipe; provider: string }[]>([]);
 
@@ -333,7 +337,7 @@ function SearchMode({
       controller.abort();
       clearTimeout(t);
     };
-  }, [trimmed, ready]);
+  }, [trimmed, ready, asked]);
 
   // "Search your other apps" — providers only expose list-all and may ignore
   // the filter, so we client-filter by title. Feature-detects: no provider →
@@ -361,6 +365,11 @@ function SearchMode({
   }, [trimmed, ready]);
 
   const missingNote = unansweredNote(unanswered, results.length > 0);
+  const tryAgain = (
+    <button className="link-btn" onClick={() => setAsked((n) => n + 1)}>
+      Try again
+    </button>
+  );
 
   return (
     <div className="mode-body">
@@ -408,7 +417,7 @@ function SearchMode({
           {searching && <div className="muted small">Searching Open Food Facts + USDA…</div>}
           {!searching && missingNote && results.length > 0 && (
             <div className="muted small" role="status">
-              {missingNote}
+              {missingNote} {tryAgain}
             </div>
           )}
           <FoodResultList
@@ -418,6 +427,7 @@ function SearchMode({
               searching ? "Searching…" : (missingNote ?? "No matches. Try a simpler term, or add it yourself.")
             }
           />
+          {!searching && missingNote && results.length === 0 && tryAgain}
           {!searching && results.length === 0 && (
             <button className="btn primary block add-own-food" onClick={() => onAddOwn(trimmed)}>
               Add "{trimmed}" as your own food
@@ -527,6 +537,10 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
   const [manualOpen, setManualOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [missedBarcode, setMissedBarcode] = useState<string | null>(null);
+  // A lookup that got no answer: nothing is known about this barcode yet.
+  const [unanswered, setUnanswered] = useState<{ barcode: string; message: string } | null>(null);
+  // Bumped to start the camera again, since a read freezes it.
+  const [scanRun, setScanRun] = useState(0);
   const [capture, setCapture] = useState<CaptureMode>(null);
   const [pendingPreview, setPendingPreview] = useState<PendingPreview | null>(null);
   const busy = useRef(false);
@@ -539,6 +553,7 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
   const resolve = async (barcode: string) => {
     if (busy.current) return;
     busy.current = true;
+    setUnanswered(null);
     setStatus(`Looking up ${barcode}…`);
     try {
       const food = await lookupBarcode(barcode);
@@ -548,6 +563,9 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
         setStatus(null);
         setMissedBarcode(barcode);
       }
+    } catch (err) {
+      setStatus(null);
+      setUnanswered({ barcode, message: err instanceof Error ? err.message : String(err) });
     } finally {
       busy.current = false;
     }
@@ -610,6 +628,7 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
   return (
     <div className="mode-body scan-surface">
       <BarcodeScanner
+        key={scanRun}
         onDetected={resolve}
         onError={(m) => setStatus(m)}
         onEnterBarcode={() => setManualOpen((v) => !v)}
@@ -631,10 +650,28 @@ function ScanMode({ onPick }: { onPick: (food: FoodItem) => void }) {
         </div>
       )}
       {status && <div className="muted small">{status}</div>}
+      {unanswered && (
+        <>
+          <div className="muted small" role="status">
+            {unanswered.message}
+          </div>
+          <button className="btn primary block" onClick={() => resolve(unanswered.barcode)}>
+            Try again
+          </button>
+          <button
+            className="btn block"
+            onClick={() => {
+              setUnanswered(null);
+              setScanRun((n) => n + 1);
+            }}
+          >
+            Scan another
+          </button>
+        </>
+      )}
     </div>
   );
 }
-
 
 // ── AI (photograph a meal / describe it) ─────────────────────────────────
 
@@ -937,7 +974,7 @@ function AiMode({
           </ul>
           <button className="btn primary block" disabled={logging} onClick={logAll}>
             {grouped
-              ? `Log “${(groupName.trim() || suggestGroupName(items)).slice(0, 30)}” to ${MEAL_LABELS[meal]}`
+              ? `Log “${shorten(groupName.trim() || suggestGroupName(items), 30)}” to ${MEAL_LABELS[meal]}`
               : `Log ${items.length} item${items.length === 1 ? "" : "s"} to ${MEAL_LABELS[meal]}`}
           </button>
         </>
@@ -990,18 +1027,15 @@ function MealItemEditor({
       ...item,
       name: trimmed.slice(0, 80),
       servingSize: serving.trim() || item.servingSize,
-      perServing: {
-        calories: Math.max(0, Math.round(cal)),
-        protein: Math.max(0, Math.round(protein)),
-        carbs: Math.max(0, Math.round(carbs)),
-        fat: Math.max(0, Math.round(fat)),
-      },
+      perServing: { calories: cal, protein, carbs, fat },
     });
   };
 
+  const { layer, dialog } = useDialog("Edit item", onCancel);
+
   return (
-    <div className="sheet-backdrop" onClick={onCancel}>
-      <div className="sheet entry-edit" onClick={(e) => e.stopPropagation()}>
+    <div className="sheet-backdrop" {...layer}>
+      <div className="sheet entry-edit" {...dialog}>
         <header className="sheet-head">
           <h2>Edit item</h2>
           <button className="link-btn" onClick={onCancel}>
@@ -1055,14 +1089,14 @@ function NumBox({
   return (
     <label className="macro-edit plain">
       <span className="macro-edit-label">{label}</span>
-      <input
+      <NumberField
         className="macro-edit-input"
         aria-label={label}
-        inputMode="decimal"
-        type="text"
-        value={value === 0 ? "" : String(value)}
+        value={value || undefined}
         placeholder="0"
-        onChange={(e) => onChange(Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)}
+        min={0}
+        decimals={1}
+        onChange={(n) => onChange(n ?? 0)}
       />
     </label>
   );
@@ -1084,16 +1118,16 @@ function FoodResultList({
     <ul className="food-results">
       {foods.map((f, i) => (
         <li key={`${f.source}-${f.id}-${i}`}>
-          <button className="food-result" onClick={() => onPick(f)}>
+          <button className="food-result" disabled={f.caloriesUnknown} onClick={() => onPick(f)}>
             <div className="entry-main">
               <div className="entry-name">{f.name}</div>
               <div className="entry-sub">
-                {f.servingSize}
+                {f.caloriesUnknown ? "calories not known" : f.servingSize}
                 {f.brand ? ` · ${f.brand}` : ""} ·{" "}
                 {f.source === "usda" ? "USDA" : f.source === "custom" ? "Yours" : "OFF"}
               </div>
             </div>
-            <div className="entry-cal">{f.perServing.calories}</div>
+            <div className="entry-cal">{f.caloriesUnknown ? "–" : f.perServing.calories}</div>
           </button>
         </li>
       ))}
@@ -1157,11 +1191,7 @@ function LogPanel({
       await repo.addDiaryEntry({
         date,
         meal,
-        // A typed weight is kept to the gram, so it gets a finer floor and
-        // precision than the serving stepper.
-        quantity: inServings
-          ? Math.max(MIN_QTY, Math.round(q * 100) / 100)
-          : Math.max(0.001, Math.round(q * 1000) / 1000),
+        quantity: storedQuantity(q),
         food,
       });
       if (recipeSlug) await markCooked(recipeSlug);
@@ -1201,7 +1231,7 @@ function LogPanel({
               keystroke made a typed "0.5" collapse to the floor mid-entry. */}
           <NumberField
             className="qty-input"
-            value={qty}
+            value={qty === undefined ? undefined : shownAmount(qty)}
             onChange={setQty}
             min={inServings ? MIN_QTY : 0}
             max={inServings ? 99 : 9999}

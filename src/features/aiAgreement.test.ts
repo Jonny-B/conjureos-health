@@ -320,7 +320,7 @@ describe("the agreement itself", () => {
       ...PERSON,
       aiJournalConsent: { version: 2, acceptedAt: "2026-10-01T09:00:00.000Z", includeNotes: false },
     };
-    expect(consent.DISCLOSURE_VERSION).toBe(4);
+    expect(consent.DISCLOSURE_VERSION).toBe(5);
     expect(await consent.hasAiJournalConsent()).toBe(false);
   });
 

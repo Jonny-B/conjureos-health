@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FoodItem, Micros } from "../types";
 import { contribute } from "../features/foods/conjureHealthDb";
+import { NumberField } from "./NumberField";
 import { AlertTriangle, CheckIcon, ChevronLeft, ChevronRight } from "./icons";
 
 /** How the numbers on screen were arrived at. "user_fix" is the user
@@ -127,8 +128,8 @@ export function EditableNutritionPreview({
     setSave({
       phase: "failed",
       message: isFix
-        ? "Saved on your device. We couldn't send your correction in this time."
-        : "Logged to your diary. We couldn't share your edit with the community this time.",
+        ? "Your correction is kept. We couldn't send it to the shared food database this time."
+        : "We couldn't send this to the shared food database this time. You can still log it.",
     });
     advanceTimer.current = window.setTimeout(() => onConfirm(food), 900);
   };
@@ -166,23 +167,21 @@ export function EditableNutritionPreview({
         </div>
         <div className="notice-ai-body">
           {isFix
-            ? "Copy the numbers off the nutrition label for one serving. We'll log your version from now on, and send it in so the next person who scans this gets it right."
-            : "Double-check the numbers before you save, especially the serving size (that is where vision models trip up most often). Anything you fix here teaches Conjure, so the next person who scans this gets it right."}
+            ? "Copy the numbers off the nutrition label for one serving. Your version is used from now on. It is also sent to the shared food database, where other people see it only if we approve it."
+            : "Double-check the numbers before you save, especially the serving size (that is where vision models trip up most often). What you save is also sent to the shared food database, where other people see it only if we approve it."}
         </div>
         {warningNote && <div className="notice-ai-note muted small">{warningNote}</div>}
       </div>
 
       <div className={`calories-card${lowConfidence ? " low-confidence" : ""}`}>
-        <input
+        <NumberField
           className="estimate-calories-input"
           aria-label="Calories per serving"
-          inputMode="decimal"
-          type="text"
-          value={food.perServing.calories === 0 ? "" : String(food.perServing.calories)}
+          value={food.perServing.calories || undefined}
           placeholder="Tap to enter"
-          onChange={(e) =>
-            updateMacro("calories", Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)
-          }
+          min={0}
+          decimals={1}
+          onChange={(n) => updateMacro("calories", n ?? 0)}
         />
         <div className="calories-card-label">calories per serving</div>
       </div>
@@ -230,17 +229,11 @@ export function EditableNutritionPreview({
         </label>
         <label className="field">
           <span>Grams</span>
-          <input
-            className="text-input"
-            inputMode="decimal"
-            type="text"
-            value={food.servingGrams ?? ""}
-            onChange={(e) =>
-              update(
-                "servingGrams",
-                Number(e.target.value.replace(/[^0-9.]/g, "")) || undefined,
-              )
-            }
+          <NumberField
+            value={food.servingGrams}
+            min={0}
+            decimals={1}
+            onChange={(n) => update("servingGrams", n || undefined)}
           />
         </label>
       </div>
@@ -287,7 +280,7 @@ export function EditableNutritionPreview({
 
       <div className="estimate-source muted small">
         {isFix
-          ? "Your correction. It replaces this item on your device straight away; sharing it with everyone else takes a review first."
+          ? "Your correction. It replaces this item for you straight away. Other people see it only if we approve it."
           : isFront
             ? `Estimated from a front-of-package photo (confidence ${aiConfidence.toFixed(1)}).`
             : `Read from a nutrition-label photo (confidence ${aiConfidence.toFixed(1)}).`}
@@ -323,16 +316,14 @@ function MacroField(props: {
   return (
     <label className={`macro-edit ${props.tone}${props.full ? " full" : ""}`}>
       <span className="macro-edit-label">{props.label}</span>
-      <input
+      <NumberField
         className="macro-edit-input"
         aria-label={props.label}
-        inputMode="decimal"
-        type="text"
-        value={props.value === 0 ? "" : String(props.value)}
+        value={props.value || undefined}
         placeholder="0"
-        onChange={(e) =>
-          props.onChange(Number(e.target.value.replace(/[^0-9.]/g, "")) || 0)
-        }
+        min={0}
+        decimals={1}
+        onChange={(n) => props.onChange(n ?? 0)}
       />
     </label>
   );
@@ -350,16 +341,7 @@ function MicroField({
   return (
     <label className={`more-nutrient-field${v != null ? " detected" : ""}`}>
       <span className="more-nutrient-field-label">{label}</span>
-      <input
-        inputMode="decimal"
-        type="text"
-        value={v ?? ""}
-        placeholder=""
-        onChange={(e) => {
-          const raw = e.target.value.replace(/[^0-9.]/g, "");
-          onChange(raw ? Number(raw) : undefined);
-        }}
-      />
+      <NumberField className="" value={v} min={0} decimals={2} onChange={onChange} />
     </label>
   );
 }

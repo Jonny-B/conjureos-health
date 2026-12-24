@@ -17,7 +17,7 @@
  * agrees here. A screen whose feature is off without it reads this.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   aiConsentGeneration,
   hasAiJournalConsent,
@@ -44,6 +44,9 @@ export function useAiAgreement(purpose: AiConsentPurpose): AiAgreement {
   // Set while the sheet is up: what to run once the person agrees.
   const [asking, setAsking] = useState<{ send?: () => void } | null>(null);
   const [notSaved, setNotSaved] = useState(false);
+  // A press being looked at: the second click of a double click must not send
+  // (and pay) again.
+  const checking = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -63,9 +66,12 @@ export function useAiAgreement(purpose: AiConsentPurpose): AiAgreement {
   }, []);
 
   const withAgreement = useCallback((send?: () => void) => {
+    if (checking.current) return;
+    checking.current = true;
     setNotSaved(false);
     void (async () => {
       const ok = await hasAiJournalConsent();
+      checking.current = false;
       setAgreed(ok);
       if (ok) send?.();
       else setAsking({ send });
