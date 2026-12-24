@@ -102,8 +102,13 @@ describe("the answers without the plan", () => {
     // A plan another device made before the latest answers.
     const heart = { ...person, safety: answers({ cardiacFlag: true, answeredAt: "2026-12-05T00:00:00.000Z" }) };
     expect(planTracksCalories(planOf(), heart)).toBe(false);
-    // One from an older version, which dates its answers only by the plan.
-    expect(planTracksCalories(planOf({ createdAt: "2026-12-09T00:00:00.000Z" }), heart)).toBe(true);
+    // One from an older version, whose boxes always opened empty: a box nobody
+    // ticked says nothing, and one that was ticked counts from the plan's date.
+    const since = "2026-12-09T00:00:00.000Z";
+    expect(planTracksCalories(planOf({ createdAt: since }), heart)).toBe(false);
+    const no = { ...person, safety: answers({ answeredAt: "2026-12-05T00:00:00.000Z", times: { pregnant: "2026-12-05T00:00:00.000Z" } }) };
+    expect(planTracksCalories(planOf({ createdAt: since }), no)).toBe(true);
+    expect(planTracksCalories(planOf({ createdAt: since, safety: answers({ pregnant: true }) }), no)).toBe(false);
     expect(safetyAnswers(null, heart)!.cardiacFlag).toBe(true);
   });
 });
@@ -144,7 +149,7 @@ describe("an answer another device gave while this one still showed the old ones
 
   it("stays when only the end date changes here", async () => {
     const phone = await saidOnThePhone();
-    const res = await modifyPlanInPlace(phone, { age: 32 }, { endDate: "2027-01-10", safety: answers() }, { ...ctx, seen: answers() });
+    const res = await modifyPlanInPlace(phone, {}, { endDate: "2027-01-10", safety: answers() }, { ...ctx, seen: answers() });
     expect(res.plan).toMatchObject({ endDate: "2027-01-10", mode: "logging_only", targets: { dailyCalories: null } });
     const now = await stored();
     expect(now.profile!.safety).toMatchObject({ pregnant: true, answeredAt: phone.safety.answeredAt });
@@ -152,14 +157,14 @@ describe("an answer another device gave while this one still showed the old ones
   });
 
   it("stays beside one changed here", async () => {
-    const res = await modifyPlanInPlace(await saidOnThePhone(), { age: 32 }, { safety: answers({ cardiacFlag: true }) }, { ...ctx, seen: answers() });
+    const res = await modifyPlanInPlace(await saidOnThePhone(), {}, { safety: answers({ cardiacFlag: true }) }, { ...ctx, seen: answers() });
     expect(res.profile!.safety).toMatchObject({ pregnant: true, cardiacFlag: true });
   });
 
   it("stays when a new plan is built from the old screen, which then has no target", async () => {
     await saidOnThePhone();
     for (const seen of [answers(), null]) {
-      const res = await commitNewPlan(planOf({ id: "p2" }), { ...ctx, seen, body: { age: 32, weightKg: 70 } });
+      const res = await commitNewPlan(planOf({ id: "p2" }), { ...ctx, seen, body: { weightKg: 70 } });
       expect(res.plan).toMatchObject({ id: "p2", mode: "logging_only", targets: { dailyCalories: null }, safety: { pregnant: true } });
       expect(res.plan.goals.map((g) => g.label)).toEqual(LOGGING);
       expect(planTracksCalories(res.plan, res.profile)).toBe(false);
@@ -169,7 +174,7 @@ describe("an answer another device gave while this one still showed the old ones
 
   it("is taken back by someone who saw it and unticks it", async () => {
     const phone = await saidOnThePhone();
-    const res = await modifyPlanInPlace(phone, { age: 32 }, { safety: answers() }, { ...ctx, seen: phone.safety });
+    const res = await modifyPlanInPlace(phone, {}, { safety: answers() }, { ...ctx, seen: phone.safety });
     expect(res.profile!.safety!.pregnant).toBe(false);
     expect(res.profile!.safety!.answeredAt! > phone.safety.answeredAt!).toBe(true);
   });

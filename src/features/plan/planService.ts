@@ -12,37 +12,31 @@
  * told) and the returned in-memory plan stays authoritative for the session.
  */
 
-import type { AgeBand, Goals, Plan, PlanGoal, PlanTargets, Profile, SafetyIntake } from "../../types";
+import type { Goals, Plan, PlanGoal, PlanTargets, Profile, SafetyIntake } from "../../types";
 import { DEFAULT_PROFILE } from "../../types";
+import { changeAnswers, joinAnswers } from "../../data/mergeStores";
 import { getRepository } from "../../data/repository";
-import { persist } from "../../data/saveFailure";
+import { persist, sayNotSaved } from "../../data/saveFailure";
 import { loggingGoals } from "./display";
 import { modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
-import { recommendGoals } from "../goals";
+import { deriveDirection, recommendGoals } from "../goals";
 import { requiresLoggingOnly } from "../safety/intakeGate";
 
-/** Body stats the wizard collects, reconciled into the Profile on commit. */
+/** The body stats the person changed in the wizard. One they left as it opened
+ *  is absent: another device may have changed it since. */
 export interface WizardBody {
   sex?: Profile["sex"];
   heightCm?: number;
   weightKg?: number;
-  /** Null when the person left it empty; absent when it was not asked. */
+  /** The latest weigh-in, where the weight box was left at it. The plan is worked
+   *  out from it, and it never replaces a weight that was typed. */
+  weighedKg?: number;
+  /** Null when the person emptied it. */
   goalWeightKg?: number | null;
-  /** Exact age (preferred); ageBand is the coarse fallback. */
   age?: number;
-  ageBand?: AgeBand;
   activityLevel?: Profile["activityLevel"];
-  direction?: Profile["direction"];
   units?: Profile["units"];
 }
-
-/** Coarse age bands → a representative age for Mifflin-based recompute later. */
-const AGE_FOR_BAND: Record<AgeBand, number> = {
-  under_18: 16,
-  "18_39": 28,
-  "40_59": 50,
-  "60_plus": 68,
-};
 
 /** Load the active plan, or null (Supabase throws → treated as no plan). */
 export async function loadPlan(): Promise<Plan | null> {
@@ -93,47 +87,31 @@ export interface CommitResult {
   goals: Goals;
 }
 
+/** The weight a plan is worked out from. */
+const weightNow = (profile: Profile, b: WizardBody): number => b.weightKg ?? b.weighedKg ?? profile.weightKg;
+
 /**
- * Merge the wizard's body stats onto a profile (each field falls back to the
- * base when the wizard didn't collect it). Shared by plan creation and in-place
- * plan edits so both reconcile the profile identically. Storage stays metric —
- * the wizard's `PlanFields` already convert display→kg before we get here.
+ * Merge the body stats the person changed onto the stored profile. Shared by
+ * plan creation and in-place plan edits so both reconcile the profile
+ * identically. Storage stays metric — the wizard's `PlanFields` already convert
+ * display→kg before we get here.
  */
-export function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
+function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
   const { placeholderStats, ...known } = base;
+  const goalWeightKg = b.goalWeightKg === undefined ? base.goalWeightKg : (b.goalWeightKg ?? undefined);
+  // Body stats are the person's own once they have given a weight, or weighed in.
+  const unknown = placeholderStats && b.weightKg == null && b.weighedKg == null;
   return {
     ...known,
-    // Body stats are the person's own once they have given a weight.
-    ...(placeholderStats && b.weightKg == null ? { placeholderStats } : {}),
+    ...(unknown ? { placeholderStats } : {}),
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
-    weightKg: b.weightKg ?? base.weightKg,
-    goalWeightKg: b.goalWeightKg === undefined ? base.goalWeightKg : (b.goalWeightKg ?? undefined),
-    // Prefer the exact age; fall back to the age-band's representative age.
-    age: b.age ?? (b.ageBand ? AGE_FOR_BAND[b.ageBand] : base.age),
+    weightKg: placeholderStats ? weightNow(base, b) : (b.weightKg ?? base.weightKg),
+    goalWeightKg,
+    age: b.age ?? base.age,
     activityLevel: b.activityLevel ?? base.activityLevel,
-    direction: b.direction ?? base.direction,
+    direction: deriveDirection(unknown ? undefined : weightNow(base, b), goalWeightKg),
     units: b.units ?? base.units,
-  };
-}
-
-const SAFETY_ANSWERS = ["ageBand", "pregnant", "cardiacFlag", "ageGiven", "sexGiven"] as const;
-
-/** The answers in force (`before`) with what the person changed of them. `seen`
- *  is what the wizard opened with, null when it opened with none: an answer given
- *  on another device since then is not taken back by a screen that never showed
- *  it. A change is dated after any this device has seen, so that a slow clock
- *  does not make it the older one. */
-function editedAnswers(before: SafetyIntake | undefined, seen: SafetyIntake | null | undefined, edited: SafetyIntake): SafetyIntake {
-  const said = (s: SafetyIntake | null | undefined, field: (typeof SAFETY_ANSWERS)[number]) => s?.[field] || false;
-  const changed = SAFETY_ANSWERS.filter((field) => said(seen, field) !== said(edited, field));
-  if (before && !changed.length) return { ...before, activityLevel: edited.activityLevel };
-  const last = Date.parse(before?.answeredAt ?? "");
-  return {
-    ...(before ?? edited),
-    activityLevel: edited.activityLevel,
-    ...Object.fromEntries(changed.map((field) => [field, edited[field]])),
-    answeredAt: new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString(),
   };
 }
 
@@ -145,22 +123,31 @@ export interface CommitContext {
   currentProfile: Profile | null;
   currentGoals: Goals;
   /** The safety answers the wizard opened with, null for none. Absent: those in force. */
-  seen?: SafetyIntake | null;
+  seen?: Partial<SafetyIntake> | null;
 }
 
-/** The profile as stored by now: another device may have changed it since the
- *  screen that saves was opened. */
-const storedProfile = async (ctx: CommitContext): Promise<Profile | null> =>
-  (await (await getRepository()).getProfile().catch(() => null)) ?? ctx.currentProfile;
+const blankProfile = (): Profile => ({ ...DEFAULT_PROFILE, placeholderStats: true });
 
-/**
- * The profile with the safety answers in force on it. Every save of a profile
- * goes through this or writes new answers: two devices merge the profile as one
- * value, so a later copy saved without them would win over one that has them.
- */
-export function withSafetyAnswers(profile: Profile, plan: Plan | null): Profile {
-  const safety = safetyAnswers(plan, profile);
-  return safety && safety !== profile.safety ? { ...profile, safety } : profile;
+/** The profile as stored by now: another device may have changed it since the
+ *  screen that saves was opened, or since the last save here. */
+const storedProfile = async (otherwise: Profile | null): Promise<Profile> =>
+  (await (await getRepository()).getProfile().catch(() => null)) ?? otherwise ?? blankProfile();
+
+/** The answers in force with those the person gave in the wizard. An age that
+ *  was typed is an answer, also when it is in the same band. */
+const answersGiven = (before: SafetyIntake | undefined, ctx: CommitContext, edited: SafetyIntake, body?: WizardBody): SafetyIntake =>
+  changeAnswers(before, ctx.seen === undefined ? (before ?? null) : ctx.seen, edited, Date.now(), body?.age != null ? ["ageBand"] : []);
+
+/** The plan and profile just saved, with the answers in force by now: a save takes
+ *  in what other devices saved. When one of those rules out the target the
+ *  review showed (`edited` does not), the person is told why there is none. */
+async function withAnswersNow(plan: Plan, profile: Profile, edited: SafetyIntake | undefined): Promise<{ plan: Plan; profile: Profile }> {
+  const safety = joinAnswers(safetyAnswers(plan, profile), safetyAnswers(await loadPlan(), await storedProfile(profile)));
+  if (!safety) return { plan, profile };
+  if (edited && !requiresLoggingOnly(edited) && requiresLoggingOnly(safety)) {
+    sayNotSaved("This plan has no calorie target, because of an answer you gave on another device. You can see your answers in Edit plan.");
+  }
+  return { plan: { ...plan, safety }, profile: { ...profile, safety } };
 }
 
 /** Keep the plan's safety answers with the profile, so that they outlive it.
@@ -168,9 +155,7 @@ export function withSafetyAnswers(profile: Profile, plan: Plan | null): Profile 
 export async function keepSafetyAnswers(): Promise<void> {
   const repo = await getRepository();
   const [plan, profile] = await Promise.all([repo.getPlan(), repo.getProfile()]);
-  if (!plan?.safety) return;
-  const next = withSafetyAnswers(profile ?? { ...DEFAULT_PROFILE, placeholderStats: true }, plan);
-  if (next !== profile) await repo.saveProfile(next);
+  if (plan?.safety) await repo.saveProfile({ ...(profile ?? blankProfile()), safety: safetyAnswers(plan, profile) });
 }
 
 /**
@@ -187,30 +172,23 @@ export async function commitNewPlan(
   ctx: CommitContext & { body?: WizardBody },
 ): Promise<CommitResult> {
   const repo = await getRepository();
-  const current = await storedProfile(ctx);
-  const before = safetyAnswers(await loadPlan(), current);
-  const safety = editedAnswers(before, ctx.seen === undefined ? before : ctx.seen, created.safety);
+  const before = safetyAnswers(await loadPlan(), await storedProfile(ctx.currentProfile));
+  const safety = answersGiven(before, ctx, created.safety, ctx.body);
   const plan: Plan = { ...created, safety, ...(created.mode !== "logging_only" && requiresLoggingOnly(safety) ? withoutTarget() : {}) };
   await persist("your plan", repo.savePlan(plan));
 
-  let profile = current;
-  const b = ctx.body;
-  if (b && (b.heightCm != null || b.weightKg != null || b.sex != null || b.age != null)) {
-    profile = mergeBodyIntoProfile(current ?? { ...DEFAULT_PROFILE, placeholderStats: true }, b);
-  }
   // ALWAYS persist a profile once a plan exists — never leave store.json.profile
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const finalProfile: Profile = { ...(profile ?? { ...DEFAULT_PROFILE, placeholderStats: true }), safety };
-  await persist("your profile", repo.saveProfile(finalProfile));
-  profile = finalProfile;
+  const profile: Profile = { ...mergeBodyIntoProfile(await storedProfile(ctx.currentProfile), ctx.body ?? {}), safety };
+  await persist("your profile", repo.saveProfile(profile));
 
   const goals = targetsToGoals(plan, ctx.currentGoals);
   if (plan.targets?.dailyCalories != null) {
     await persist("your daily targets", repo.saveGoals(goals));
   }
-  return { plan, profile, goals };
+  return { ...(await withAnswersNow(plan, profile, created.safety)), goals };
 }
 
 /** The plan fields an edit may change. Deliberately excludes `id`, and a
@@ -320,13 +298,10 @@ export async function modifyPlanInPlace(
   patch: Pick<PlanPatch, "endDate" | "durationWeeks" | "weeklyExerciseDays" | "safety">,
   ctx: CommitContext,
 ): Promise<CommitResult> {
-  const current = await storedProfile(ctx);
+  const current = await storedProfile(ctx.currentProfile);
   const before = safetyAnswers(plan, current);
-  const safety = patch.safety ? editedAnswers(before, ctx.seen === undefined ? before : ctx.seen, patch.safety) : before;
-  const profile: Profile = {
-    ...mergeBodyIntoProfile(current ?? { ...DEFAULT_PROFILE, placeholderStats: true }, body),
-    ...(safety ? { safety } : {}),
-  };
+  const safety = patch.safety ? answersGiven(before, ctx, patch.safety, body) : before;
+  const profile: Profile = { ...mergeBodyIntoProfile(current, body), ...(safety ? { safety } : {}) };
   const repo = await getRepository();
   await persist("your profile", repo.saveProfile(profile));
 
@@ -334,7 +309,7 @@ export async function modifyPlanInPlace(
   const targets: PlanTargets = gated
     ? { dailyCalories: null }
     : modeTracksFood(plan.mode)
-      ? goalsToTargets(recommendGoals(profile))
+      ? goalsToTargets(recommendGoals({ ...profile, weightKg: weightNow(profile, body) }))
       : plan.targets ?? { dailyCalories: null };
 
   // Goals and mode are patched only for a gated plan; otherwise updatePlan's
@@ -349,5 +324,5 @@ export async function modifyPlanInPlace(
     },
     { currentGoals: ctx.currentGoals },
   );
-  return { plan: next, profile, goals };
+  return { ...(await withAnswersNow(next, profile, patch.safety)), goals };
 }

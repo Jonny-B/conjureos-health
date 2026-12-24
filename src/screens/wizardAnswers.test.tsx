@@ -6,7 +6,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Plan, Profile } from "../types";
+import type { Plan, Profile, SafetyIntake } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import type { WizardBody } from "../features/plan/planService";
 
@@ -22,7 +22,7 @@ vi.mock("../bridge/ai", async (orig) => ({
 }));
 
 const { __resetRepository, getRepository } = await import("../data/repository");
-const { commitNewPlan, modifyPlanInPlace } = await import("../features/plan/planService");
+const { commitNewPlan, latestPlan, modifyPlanInPlace } = await import("../features/plan/planService");
 const { vfs } = await import("../bridge/vfs");
 const { WizardScreen } = await import("./WizardScreen");
 const { SettingsSheet } = await import("./SettingsSheet");
@@ -78,20 +78,20 @@ const box = (text: string) =>
 
 /** The wizard, wired to the real plan service as App wires it. */
 async function wizard(profile: Profile | null, editPlan: Plan | null = null) {
-  const out: { profile: Profile | null; plan: Plan | null } = { profile, plan: editPlan };
+  const out: { profile: Profile | null; plan: Plan | null; body?: WizardBody; safety?: SafetyIntake } = { profile, plan: editPlan };
   await act(async () =>
     root.render(
       <WizardScreen
         key={Math.random()}
         profile={out.profile}
         editPlan={editPlan}
-        onComplete={async (plan: Plan, body: WizardBody) => {
-          const r = await commitNewPlan(plan, { body, currentProfile: out.profile, currentGoals: DEFAULT_GOALS });
-          Object.assign(out, { profile: r.profile, plan: r.plan });
+        onComplete={async (plan: Plan, body: WizardBody, seen) => {
+          const r = await commitNewPlan(plan, { body, currentProfile: out.profile, currentGoals: DEFAULT_GOALS, seen });
+          Object.assign(out, { profile: r.profile, plan: r.plan, body, safety: plan.safety });
         }}
-        onModify={async (body, patch) => {
-          const r = await modifyPlanInPlace(editPlan!, body, patch, { currentProfile: out.profile, currentGoals: DEFAULT_GOALS });
-          Object.assign(out, { profile: r.profile, plan: r.plan });
+        onModify={async (body, patch, seen) => {
+          const r = await modifyPlanInPlace((await latestPlan()) ?? editPlan!, body, patch, { currentProfile: out.profile, currentGoals: DEFAULT_GOALS, seen });
+          Object.assign(out, { profile: r.profile, plan: r.plan, body, safety: patch.safety });
         }}
       />,
     ),
@@ -201,6 +201,67 @@ describe("editing a plan", () => {
     await pickSex("female");
     await tap("Continue");
     expect(button("Rebuild my plan")).toBeDefined();
+  });
+
+  it("passes on only what was changed here (bug hunt D8, second merge review, M1 and M2)", async () => {
+    // As 1.46.1 left it, with no word of whether the age was typed.
+    const old = planOf({ safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, activityLevel: "light" } });
+    const save = async () => {
+      await tap("Continue");
+      await tap("Review changes");
+      await tap("Save changes");
+    };
+    const same = await wizard({ ...person, sex: "male" }, old);
+    await save();
+    expect(JSON.parse(JSON.stringify(same.body))).toEqual({});
+    expect(same.safety).not.toHaveProperty("ageGiven");
+    expect(same.profile).toMatchObject({ age: 32, sex: "male", heightCm: 168, weightKg: 75, goalWeightKg: 70 });
+    const typed = await wizard({ ...person, sex: "male" }, old);
+    await type("Age", "33");
+    await type("Goal weight", "68");
+    await save();
+    expect(JSON.parse(JSON.stringify(typed.body))).toEqual({ age: 33, goalWeightKg: 68 });
+    expect(typed.safety).toMatchObject({ ageGiven: true });
+    expect(typed.profile).toMatchObject({ age: 33, goalWeightKg: 68, weightKg: 75, direction: "lose" });
+  });
+
+  it("leaves an age that was corrected on another device since it opened, and does not show the old one again (M2)", async () => {
+    const repo = await getRepository();
+    const at = (day: number) => `2026-12-0${day}T00:00:00.000Z`;
+    const told = (ageBand: SafetyIntake["ageBand"], day: number): SafetyIntake => ({ ...planOf({}).safety, ageBand, answeredAt: at(day), times: { ageBand: at(day) } });
+    const older = { ...person, age: 71, safety: told("60_plus", 1) };
+    await repo.saveProfile(older);
+    await repo.savePlan(planOf({ safety: older.safety }));
+    const out = await wizard(older, (await repo.getPlan())!);
+    expect(field("Age").value).toBe("71");
+    await repo.saveProfile({ ...older, age: 17, safety: told("under_18", 2) });
+    await tap("Continue");
+    await tap("Review changes");
+    await tap("Save changes");
+    expect(out.profile).toMatchObject({ age: 17, safety: { ageBand: "under_18" } });
+    expect(await repo.getProfile()).toMatchObject({ age: 17, safety: { ageBand: "under_18" } });
+    await wizard(out.profile, out.plan);
+    expect(field("Age").value).toBe("17");
+  });
+
+  it("asks for the age again when it does not fit the answer about it", async () => {
+    await wizard({ ...person, age: 45, safety: { ...planOf({}).safety, ageBand: "under_18" } }, planOf({}));
+    expect(field("Age").value).toBe("");
+  });
+
+  it("works the target out from the latest weigh-in, and leaves the weight that was typed", async () => {
+    const repo = await getRepository();
+    await repo.saveProfile(person);
+    await repo.upsertWeight({ date: "2026-12-01", weightKg: 69 });
+    const out = await wizard(person, planOf({}));
+    expect(field("Weight").value).toBe("69");
+    await tap("Continue");
+    await tap("Review changes");
+    const shown = Number(/(\d+)\s*kcal/.exec(container.textContent!)![1]);
+    await tap("Save changes");
+    expect(out.plan!.targets!.dailyCalories).toBe(shown);
+    // 69 is past the goal of 70 already.
+    expect(out.profile).toMatchObject({ weightKg: 75, direction: "gain" });
   });
 
   it("forgets a goal weight that was emptied (H15)", async () => {

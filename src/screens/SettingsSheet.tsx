@@ -4,7 +4,6 @@ import { getRepository } from "../data/repository";
 import { reportSaveFailure } from "../data/saveFailure";
 import { CloseIcon } from "../components/icons";
 import { useScrollLock } from "../hooks/useScrollLock";
-import { withSafetyAnswers } from "../features/plan/planService";
 import { HealthDataPolicy } from "../components/HealthDataPolicy";
 import { ResetHealthData } from "../components/ResetHealthData";
 import { useAiAgreement } from "../components/useAiAgreement";
@@ -93,16 +92,16 @@ export function SettingsSheet({
   // (not only on Save, which is easy to miss), so the choice can never be lost
   // by closing the sheet. With no stored profile it is saved on one marked
   // `placeholderStats`, so nothing takes the default numbers for the person's.
-  // The profile is read from the store first: App's copy can be missing while a
-  // stored one exists, and a DEFAULT profile saved over it once reverted real
-  // stats.
+  // The profile is read from the store first: App's copy can be missing, or from
+  // before another device's change, and a DEFAULT profile saved over a stored one
+  // once reverted real stats.
   const setUnits = async (u: Profile["units"]) => {
     if (u === units) return;
     setUnitsState(u);
     try {
       const repo = await getRepository();
-      const current = profile ?? (await repo.getProfile()) ?? { ...DEFAULT_PROFILE, placeholderStats: true as const };
-      const next: Profile = { ...withSafetyAnswers(current, await repo.getPlan()), units: u };
+      const stored = (await repo.getProfile()) ?? profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const };
+      const next: Profile = { ...stored, units: u };
       await repo.saveProfile(next);
       onSave(goals, next);
     } catch (err) {

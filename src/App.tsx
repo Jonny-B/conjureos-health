@@ -313,7 +313,7 @@ export function App() {
   }, []);
 
   const onWizardComplete = useCallback(
-    async (created: Plan, body: WizardBody, seen: SafetyIntake | null) => {
+    async (created: Plan, body: WizardBody, seen: Partial<SafetyIntake> | null) => {
       // Rebuilding over an existing plan: archive the outgoing one first so
       // history/insight survives (diary/weight/exercise history is separate and
       // untouched).
@@ -336,7 +336,7 @@ export function App() {
   // program, group progress) and recompute the calorie target. No archive, no
   // recordPlanStarted — this is the same plan, not a new episode.
   const onModifyPlan = useCallback(
-    async (body: WizardBody, patch: Parameters<typeof modifyPlanInPlace>[2], seen: SafetyIntake | null) => {
+    async (body: WizardBody, patch: Parameters<typeof modifyPlanInPlace>[2], seen: Partial<SafetyIntake> | null) => {
       if (!planEditor) return;
       const stored = await latestPlan();
       if (stored?.id === planEditor.id) {

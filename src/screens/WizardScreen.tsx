@@ -29,8 +29,9 @@ type Step = "disclaimer" | "mode" | "safety" | "inputs" | "review";
 const APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
 
 interface Props {
-  /** `seen`: the safety answers this opened with, null for none. */
-  onComplete: (plan: Plan, body: WizardBody, seen: SafetyIntake | null) => void;
+  /** `body`: only what was changed here. `seen`: the safety answers this opened
+   *  with, null for none. */
+  onComplete: (plan: Plan, body: WizardBody, seen: Partial<SafetyIntake> | null) => void;
   onClose?: () => void;
   units?: Profile["units"];
   /**
@@ -51,7 +52,7 @@ interface Props {
   onModify?: (
     body: WizardBody,
     patch: { endDate?: string; durationWeeks?: number; weeklyExerciseDays?: number; safety?: SafetyIntake },
-    seen: SafetyIntake | null,
+    seen: Partial<SafetyIntake> | null,
   ) => void;
 }
 
@@ -108,8 +109,11 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const given = givenStats(editPlan, profile);
   const [age, setAge] = useState<number | undefined>(given.age);
   // The boxes open as last ticked, plan or not, so that unticking one is a
-  // choice.
-  const [answered] = useState(() => safetyAnswers(editPlan, profile) ?? null);
+  // choice. The age in its box is an answer that was shown too.
+  const [answered] = useState((): Partial<SafetyIntake> | null => {
+    const last = safetyAnswers(editPlan, profile);
+    return last || given.age != null ? { ...last, ageBand: given.age == null ? undefined : ageToBand(given.age) } : null;
+  });
   const [pregnant, setPregnant] = useState(answered?.pregnant === true);
   const [cardiacFlag, setCardiacFlag] = useState(answered?.cardiacFlag === true);
   // Step 3 (inputs)
@@ -129,17 +133,24 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // real measurement) over the profile's stored number, so seed from it when
   // present — but never stomp a value the user has already typed in the wizard.
   const weightTouched = useRef(false);
+  const [weighedKg, setWeighedKg] = useState<number>();
   useEffect(() => {
     let alive = true;
     (async () => {
       const repo = await getRepository();
       const ws = await repo.listWeights();
-      if (alive && ws.length && !weightTouched.current) setWeightKg(ws[0]!.weightKg);
+      if (!alive || !ws.length) return;
+      setWeighedKg(ws[0]!.weightKg);
+      if (!weightTouched.current) setWeightKg(ws[0]!.weightKg);
     })();
     return () => {
       alive = false;
     };
   }, []);
+  // What the boxes opened with. What still reads so was not given here, and
+  // another device may have changed it since.
+  const [opened] = useState({ age, sex, heightCm, weightKg, goalWeightKg, activityLevel, units: unitPref });
+  const changed = <T,>(is: T, was: T): T | undefined => (is === was ? undefined : is);
   // Step 4 (review)
   const [preview, setPreview] = useState<CreatePlanResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -159,8 +170,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     pregnant,
     cardiacFlag,
     activityLevel,
-    ageGiven: true,
-    ...(sex ? { sexGiven: true } : {}),
+    ...(age !== opened.age ? { ageGiven: true } : {}),
+    ...(sex !== opened.sex ? { sexGiven: true } : {}),
   };
   const gated = requiresLoggingOnly(intake);
   const effectiveMode = resolveSafeMode(mode, intake);
@@ -255,19 +266,19 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
   const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
 
-  /** The body stats to reconcile into the profile on commit (shared by the
-   *  new-plan and modify-in-place paths). */
+  /** The body stats changed here, to reconcile into the profile on commit (shared
+   *  by the new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
-    sex,
-    heightCm: tracksFood ? heightCm : undefined,
-    weightKg: tracksFood ? weightKg : undefined,
-    // Null, not absent: an emptied box takes the stored goal weight away.
-    goalWeightKg: tracksFood ? (goalWeightKg ?? null) : undefined,
-    age,
-    ageBand,
-    activityLevel,
-    direction: tracksFood ? direction : undefined,
-    units: unitPref,
+    age: changed(age, opened.age),
+    sex: changed(sex, opened.sex),
+    activityLevel: changed(activityLevel, opened.activityLevel),
+    units: changed(unitPref, opened.units),
+    ...(tracksFood && {
+      heightCm: changed(heightCm, opened.heightCm),
+      ...(weightTouched.current ? { weightKg: changed(weightKg, opened.weightKg) } : { weighedKg }),
+      // Null, not absent: an emptied box takes the stored goal weight away.
+      goalWeightKg: changed(goalWeightKg ?? null, opened.goalWeightKg ?? null),
+    }),
   });
 
   /** Save once, however often the button is pressed. */

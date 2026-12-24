@@ -7,6 +7,7 @@
  */
 
 import type { Plan, PlanGoal, PlanMode, Profile, SafetyIntake, Sex } from "../../types";
+import { answersOn, joinAnswers } from "../../data/mergeStores";
 import { requiresLoggingOnly } from "../safety/intakeGate";
 
 /** Everything the wizard gathers before generating a plan. */
@@ -72,15 +73,12 @@ export function modeTracksFood(mode: PlanMode): boolean {
 type Checked = Pick<Plan, "mode" | "safety" | "createdAt"> | null | undefined;
 
 /**
- * The safety check answers in force: the later of those on the plan and those
- * kept with the profile. They outlive the plan, and either can come from
- * another device, or from an older version that writes only the plan's.
+ * The safety check answers in force: each as it was given last, on the plan or
+ * with the profile. They outlive the plan, and either can come from another
+ * device, or from an older version that writes only the plan's.
  */
 export function safetyAnswers(plan: Checked, profile: Profile | null | undefined): SafetyIntake | undefined {
-  const kept = profile?.safety;
-  if (!plan?.safety) return kept;
-  const onPlan = { ...plan.safety, answeredAt: plan.safety.answeredAt ?? plan.createdAt ?? "" };
-  return kept && (kept.answeredAt ?? "") >= onPlan.answeredAt ? kept : onPlan;
+  return joinAnswers(answersOn(plan), profile?.safety);
 }
 
 /**
@@ -111,13 +109,15 @@ const FILLED_IN_AGES = [28, 30];
 /**
  * The age and sex the person gave, each undefined where nobody did. Older
  * versions started at 30 and Female and kept no word of which was chosen, so
- * those are taken as unanswered until the person gives them here.
+ * those are taken as unanswered until the person gives them here. So is an age
+ * that does not fit what they answered last about being under 18.
  */
 export function givenStats(plan: Checked, profile: Profile | null | undefined): { age?: number; sex?: Sex } {
   if (!profile) return {};
   const answers = safetyAnswers(plan, profile);
+  const fits = !answers || (answers.ageBand === "under_18") === profile.age < 18;
   return {
-    ...(answers?.ageGiven || !FILLED_IN_AGES.includes(profile.age) ? { age: profile.age } : {}),
+    ...(fits && (answers?.ageGiven || !FILLED_IN_AGES.includes(profile.age)) ? { age: profile.age } : {}),
     ...(answers?.sexGiven || profile.sex !== "female" ? { sex: profile.sex } : {}),
   };
 }
