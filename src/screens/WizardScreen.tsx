@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ActivityLevel, AgeBand, GoalDirection, Plan, PlanMode, Profile, SafetyIntake, Sex } from "../types";
-import { requiresLoggingOnly, resolveSafeMode } from "../features/safety/intakeGate";
+import { requiresLoggingOnly, resolveSafeMode, rulesOutWeightLoss } from "../features/safety/intakeGate";
 import { deriveDirection, recommendGoals } from "../features/goals";
 import { shiftDate, todayISO } from "../features/diary";
 import { DisclaimerCard, DISCLAIMER_SHORT } from "../components/DisclaimerCard";
@@ -8,6 +8,8 @@ import {
   AgeField,
   BodyStatsFields,
   GoalWeightField,
+  LowWeightNotice,
+  MIN_WEIGHT_KG,
   PlanDatesField,
   SexField,
   weeksBetween,
@@ -175,8 +177,14 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     ...(age !== opened.age ? { ageGiven: true } : {}),
     ...(sex !== opened.sex ? { sexGiven: true } : {}),
   };
-  const gated = requiresLoggingOnly(intake);
-  const effectiveMode = resolveSafeMode(mode, intake);
+  const gatedByAnswers = requiresLoggingOnly(intake);
+  // Losing weight below the healthy range is gated too, and keeps its fields, or
+  // there would be nowhere to change the goal weight. One too small to be a
+  // weight is still being typed ("5" on the way to "55").
+  const aim = { direction, heightCm, weightKg, goalWeightKg: (goalWeightKg ?? 0) < MIN_WEIGHT_KG ? undefined : goalWeightKg };
+  const lowWeight = !gatedByAnswers && rulesOutWeightLoss(aim);
+  const gated = gatedByAnswers || lowWeight;
+  const effectiveMode = resolveSafeMode(mode, intake, aim);
   const tracksFood = modeTracksFood(effectiveMode);
 
   /** Calorie target computed from the profile (Mifflin) — the app owns this, so
@@ -266,14 +274,14 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
     });
   };
 
-  const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
+  const inputsValid = age != null && (gatedByAnswers || (sex != null && heightCm != null && weightKg != null));
 
   const bodyOf = (pick: typeof changed): WizardBody => ({
     age: pick(age, opened.age),
     sex: pick(sex, opened.sex),
     activityLevel: pick(activityLevel, opened.activityLevel),
     units: pick(unitPref, opened.units),
-    ...(tracksFood && {
+    ...(!gatedByAnswers && {
       heightCm: pick(heightCm, opened.heightCm),
       weightKg: pick(weightKg, opened.weightKg),
       // Null, not absent: an emptied box takes the stored goal weight away.
@@ -284,7 +292,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
    *  by the new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
     ...bodyOf(changed),
-    ...(tracksFood && !weightTouched.current ? { weightKg: undefined, weighedKg } : {}),
+    ...(!gatedByAnswers && !weightTouched.current ? { weightKg: undefined, weighedKg } : {}),
   });
 
   /** Save once, however often the button is pressed. */
@@ -378,7 +386,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <SexField sex={sex} onChange={setSex} />
           </div>
 
-          {tracksFood && (
+          {!gatedByAnswers && (
             <>
               <BodyStatsFields
                 units={unitPref}
@@ -397,6 +405,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                 onChange={setGoalWeightKg}
                 optional
               />
+              {lowWeight && <LowWeightNotice />}
             </>
           )}
 
@@ -415,7 +424,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <span>A heart condition, or a doctor has told me to be careful with exercise</span>
           </label>
 
-          {gated && (
+          {gatedByAnswers && (
             <div className="notice notice-soft">
               <AlertTriangle />
               <span>
@@ -428,7 +437,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           {age == null ? (
             <p className="muted small">Enter your age to continue.</p>
           ) : (
-            tracksFood && sex == null && <p className="muted small">Choose your sex to continue. It changes the calorie estimate.</p>
+            !gatedByAnswers && sex == null && <p className="muted small">Choose your sex to continue. It changes the calorie estimate.</p>
           )}
           <div className="wizard-nav">
             <button className="btn" onClick={() => setStep("mode")}>Back</button>
@@ -537,6 +546,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
           ) : (
             <p className="muted small">This plan has no calorie target.</p>
           )}
+          {lowWeight && <LowWeightNotice />}
 
           <div className="wizard-nav">
             <button className="btn" onClick={() => setStep("inputs")}>Back</button>
@@ -567,6 +577,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                 </div>
               )}
               <p className="plan-summary">{preview.gen.summary}</p>
+              {lowWeight && <LowWeightNotice />}
 
               {tracksFood && preview.plan.targets?.dailyCalories != null && (
                 <div className="calorie-callout">

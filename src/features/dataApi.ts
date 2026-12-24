@@ -18,7 +18,7 @@ import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository, type Repository } from "../data/repository";
 import { buildDayView, isAiEstimate, shiftDate, todayISO } from "./diary";
 import { exerciseCaloriesForDate } from "./exercise";
-import { planTracksCalories } from "./plan/model";
+import { atWeightNow, noTargetBecause, planTracksCalories } from "./plan/model";
 import { targetsToGoals } from "./plan/planService";
 import { formatSleep, sleepMinutes } from "./sleep";
 import { fmtWater, totalMl } from "./water";
@@ -39,6 +39,12 @@ async function readPlan(repo: Repository): Promise<Plan | null> {
   }
 }
 
+/** The plan, and the person at their weight by now. */
+async function planAndPerson(repo: Repository): Promise<{ plan: Plan | null; profile: Profile | null }> {
+  const [plan, profile, weights] = await Promise.all([readPlan(repo), repo.getProfile(), repo.listWeights().catch(() => [])]);
+  return { plan, profile: atWeightNow(profile, plan, weights[0]) };
+}
+
 /** What the user is aiming at today, exactly as the diary's ring shows it. */
 export interface EffectiveTargets {
   /** False when the user logs food with no calorie target at all — see
@@ -56,9 +62,16 @@ export interface EffectiveTargets {
  */
 export async function effectiveTargets(): Promise<EffectiveTargets> {
   const repo = await getRepository();
-  const [goals, plan, profile] = await Promise.all([repo.getGoals(), readPlan(repo), repo.getProfile()]);
+  const [goals, { plan, profile }] = await Promise.all([repo.getGoals(), planAndPerson(repo)]);
   if (!planTracksCalories(plan, profile)) return { tracksCalories: false, targets: null };
   return { tracksCalories: true, targets: targetsToGoals(plan, goals) };
+}
+
+/** Why there is no target (features/plan/model.ts). For Ask Health only: the
+ *  reason never leaves for another app, so `effectiveTargets` does not carry it. */
+export async function whyNoTarget(): Promise<ReturnType<typeof noTargetBecause>> {
+  const { plan, profile } = await planAndPerson(await getRepository());
+  return noTargetBecause(plan, profile);
 }
 
 /** One food as an assistant needs to see it. */

@@ -3,8 +3,9 @@ import type { Goals, Plan, Profile, WeightEntry } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import { getRepository } from "../data/repository";
 import { bmi } from "../features/goals";
-import { givenStats, modeTracksFood, targetRuledOut } from "../features/plan/model";
-import { goalsToTargets, targetsToGoals, updatePlan } from "../features/plan/planService";
+import { givenStats, kcalFloor, modeTracksFood, noTargetBecause } from "../features/plan/model";
+import { saveTypedTargets, targetsToGoals } from "../features/plan/planService";
+import { belowHealthyWeight, LOW_WEIGHT_LINE } from "../features/safety/intakeGate";
 import { fmtWeight, weightToDisplay, weightUnit } from "../features/units";
 import { Sparkline } from "../components/Sparkline";
 import { NumberField } from "../components/NumberField";
@@ -33,6 +34,7 @@ export function PlanScreen({
   onStartPlan,
   nonce = 0,
 }: {
+  /** At their weight by now (features/plan/model.ts, `atWeightNow`). */
   profile: Profile | null;
   /** As it may be shown (features/plan/display.ts, `planToShow`). */
   plan: Plan | null;
@@ -58,7 +60,8 @@ export function PlanScreen({
       {plan && (
         <PlanHeaderSection
           plan={plan}
-          ruledOut={targetRuledOut(plan, profile)}
+          because={noTargetBecause(plan, profile)}
+          profile={profile}
           onEditPlan={onEditPlan}
           onChangeAnswers={onChangeAnswers}
         />
@@ -69,7 +72,7 @@ export function PlanScreen({
         </p>
       )}
       {plan && modeTracksFood(plan.mode) && (
-        <PlanTargetsSection plan={plan} goals={goals} onPlanChange={onPlanChange} />
+        <PlanTargetsSection plan={plan} goals={goals} profile={profile} onPlanChange={onPlanChange} />
       )}
       {plan && (plan.weeklyExerciseDays ?? 0) > 0 && (
         <ExerciseGoalSection target={plan.weeklyExerciseDays!} nonce={nonce} />
@@ -82,13 +85,15 @@ export function PlanScreen({
 /** The plan's headline + the "Edit plan" entry point. */
 function PlanHeaderSection({
   plan,
-  ruledOut,
+  because,
+  profile,
   onEditPlan,
   onChangeAnswers,
 }: {
   plan: Plan;
-  /** Their safety answers are why there is no calorie target. */
-  ruledOut: boolean;
+  /** Why there is no calorie target, when something rules it out. */
+  because: ReturnType<typeof noTargetBecause>;
+  profile: Profile | null;
   onEditPlan: () => void;
   onChangeAnswers: () => void;
 }) {
@@ -114,11 +119,22 @@ function PlanHeaderSection({
       <p className="muted small">
         {[target, plan.endDate ? `until ${plan.endDate}` : null].filter(Boolean).join(" · ")}
       </p>
-      {ruledOut && (
+      {because === "answers" && (
         <p className="muted small">
           That is because of your safety answers.{" "}
           <button type="button" className="link-btn" onClick={onChangeAnswers}>
             Change my answers
+          </button>
+        </p>
+      )}
+      {because === "weight" && profile && (
+        <p className="muted small">
+          {belowHealthyWeight(profile.goalWeightKg, profile.heightCm)
+            ? `Goal weight ${fmtWeight(profile.goalWeightKg!, profile.units)}.`
+            : `Weight now ${fmtWeight(profile.weightKg, profile.units)}.`}{" "}
+          {LOW_WEIGHT_LINE}{" "}
+          <button type="button" className="link-btn" onClick={onChangeAnswers}>
+            Check my weights
           </button>
         </p>
       )}
@@ -151,22 +167,27 @@ function draftToGoals(d: GoalsDraft): Goals {
 function PlanTargetsSection({
   plan,
   goals,
+  profile,
   onPlanChange,
 }: {
   plan: Plan;
   goals: Goals;
+  profile: Profile | null;
   onPlanChange: (plan: Plan | null) => void;
 }) {
   const current = targetsToGoals(plan, goals);
   const [open, setOpen] = useState(false);
   const [g, setG] = useState<GoalsDraft>(current);
   const [busy, setBusy] = useState(false);
+  const [tooLow, setTooLow] = useState(false);
+  const sex = profile?.placeholderStats ? undefined : profile?.sex;
 
   const save = async () => {
     setBusy(true);
     try {
-      const fg = draftToGoals(g);
-      const { plan: next } = await updatePlan(plan, { targets: goalsToTargets(fg) }, { currentGoals: fg });
+      const next = await saveTypedTargets(plan, draftToGoals(g), sex);
+      setTooLow(!next);
+      if (!next) return;
       onPlanChange(next);
       setOpen(false);
     } finally {
@@ -182,6 +203,7 @@ function PlanTargetsSection({
           className="link-btn section-action"
           onClick={() => {
             setG(current);
+            setTooLow(false);
             setOpen((o) => !o);
           }}
         >
@@ -207,7 +229,16 @@ function PlanTargetsSection({
           <div className="form-grid">
             <label className="field">
               <span>Calories</span>
-              <NumberField value={g.calories} min={0} max={10000} onChange={(n) => setG({ ...g, calories: n })} aria-label="Calories" />
+              <NumberField
+                value={g.calories}
+                min={0}
+                max={10000}
+                onChange={(n) => {
+                  setG({ ...g, calories: n });
+                  setTooLow(false);
+                }}
+                aria-label="Calories"
+              />
             </label>
             <label className="field">
               <span>Protein (g)</span>
@@ -222,6 +253,11 @@ function PlanTargetsSection({
               <NumberField value={g.fat} min={0} max={400} onChange={(n) => setG({ ...g, fat: n })} aria-label="Fat grams" />
             </label>
           </div>
+          {tooLow && (
+            <p className="notice notice-error" role="alert">
+              The lowest this app sets is {kcalFloor(sex).toLocaleString()} calories a day. For less, talk to a doctor or dietitian first.
+            </p>
+          )}
           <button className="btn primary block" disabled={busy} onClick={() => void save()}>
             {busy ? "Saving…" : "Save targets"}
           </button>

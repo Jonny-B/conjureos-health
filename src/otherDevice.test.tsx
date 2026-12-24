@@ -129,6 +129,18 @@ const planOf = (id: string): Plan => ({
 });
 const profile = { sex: "male", age: 44, heightCm: 180, weightKg: 80, activityLevel: "light", direction: "maintain", units: "metric" } as const;
 
+it("takes a target to lose weight away when a weigh-in is below the healthy range (ConjureOS bug hunt D11, SW1)", async () => {
+  const losing = { ...profile, sex: "female", heightCm: 170, weightKg: 58, goalWeightKg: 54, direction: "lose" };
+  changedThere((s) => Object.assign(s, { plan: { ...planOf("p"), targets: { dailyCalories: 1350, protein: 90, carbs: 140, fat: 40 } }, profile: losing }));
+  await comeBack();
+  expect(host.textContent).toMatch(/1,?350/);
+  changedThere((s) => s.weights.push({ date: "2026-12-20", weightKg: 53 }));
+  await comeBack();
+  expect(host.textContent).not.toMatch(/1,?350/);
+  expect(host.textContent).toContain("Log everything you eat");
+  expect(stored().plan!.targets!.dailyCalories).toBe(1350);
+});
+
 it("says on the Plan tab why the target is gone, and opens the answer that did it", async () => {
   changedThere((s) => Object.assign(s, { plan: planOf("p"), profile }));
   await comeBack();

@@ -12,13 +12,13 @@
  * told) and the returned in-memory plan stays authoritative for the session.
  */
 
-import type { Goals, Plan, PlanGoal, PlanTargets, Profile, SafetyIntake } from "../../types";
+import type { Goals, Plan, PlanGoal, PlanTargets, Profile, SafetyIntake, Sex } from "../../types";
 import { DEFAULT_PROFILE } from "../../types";
 import { changeAnswers, joinAnswers } from "../../data/mergeStores";
 import { getRepository } from "../../data/repository";
 import { persist, sayNotSaved } from "../../data/saveFailure";
 import { loggingGoals } from "./display";
-import { modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
+import { kcalFloor, modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
 import { deriveDirection, recommendGoals } from "../goals";
 import { requiresLoggingOnly } from "../safety/intakeGate";
 
@@ -254,6 +254,14 @@ export async function updatePlan(
   return { plan: next, goals };
 }
 
+/** Save the daily targets someone typed. Null, with nothing saved, when the
+ *  calories are under the floor: one saved before this was checked stays as it
+ *  is until it is edited. */
+export async function saveTypedTargets(plan: Plan, typed: Goals, sex: Sex | undefined): Promise<Plan | null> {
+  if (typed.calories < kcalFloor(sex)) return null;
+  return (await updatePlan(plan, { targets: goalsToTargets(typed) }, { currentGoals: typed })).plan;
+}
+
 // ── Editing an existing plan: new vs modify-in-place ───────────────────
 
 /** The wizard answers that decide whether an edit forks a new plan. */
@@ -314,11 +322,12 @@ export async function modifyPlanInPlace(
   const repo = await getRepository();
   await persist("your profile", repo.saveProfile(profile));
 
-  const gated = !planTracksCalories(plan, profile);
+  const now: Profile = { ...profile, weightKg: weightNow(profile, body) };
+  const gated = !planTracksCalories(plan, now);
   const targets: PlanTargets = gated
     ? { dailyCalories: null }
     : modeTracksFood(plan.mode)
-      ? goalsToTargets(recommendGoals({ ...profile, weightKg: weightNow(profile, body) }))
+      ? goalsToTargets(recommendGoals(now))
       : plan.targets ?? { dailyCalories: null };
 
   // Goals and mode are patched only for a gated plan; otherwise updatePlan's

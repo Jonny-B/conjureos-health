@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Goals, MealType, Plan, Profile, SafetyIntake } from "./types";
+import type { Goals, MealType, Plan, Profile, SafetyIntake, WeightEntry } from "./types";
 import { DEFAULT_GOALS } from "./types";
 import { onStoreArrived } from "./data/mockRepository";
 import { getRepository } from "./data/repository";
@@ -41,7 +41,7 @@ import { MealDetailScreen } from "./screens/MealDetailScreen";
 import { WizardScreen } from "./screens/WizardScreen";
 import { PlanBanner } from "./components/PlanBanner";
 import { planToShow } from "./features/plan/display";
-import { planTracksCalories } from "./features/plan/model";
+import { atWeightNow, planTracksCalories } from "./features/plan/model";
 import { AddFoodScreen, type AddMode } from "./screens/AddFoodScreen";
 import { PlanScreen } from "./screens/PlanScreen";
 import { JournalScreen } from "./screens/JournalScreen";
@@ -116,6 +116,9 @@ export function App() {
   const [activeMeal, setActiveMeal] = useState<MealType>("breakfast");
   // Bumped after any write so the Diary reloads from the repository.
   const [nonce, setNonce] = useState(0);
+  // The newest weigh-in: a weight below the healthy range rules out a target to
+  // lose more (features/safety/intakeGate.ts).
+  const [weighIn, setWeighIn] = useState<WeightEntry>();
   // What a deep link asked the Add screen to start with. `key` remounts the
   // screen so a second link isn't ignored by state the first one set.
   const [addPrefill, setAddPrefill] = useState<{ query?: string; barcode?: string; key: number } | null>(
@@ -233,17 +236,32 @@ export function App() {
     let alive = true;
     (async () => {
       const repo = await getRepository();
-      const [g, p, existingPlan] = await Promise.all([repo.getGoals(), repo.getProfile(), loadPlan()]);
+      const [g, p, existingPlan, weights] = await Promise.all([repo.getGoals(), repo.getProfile(), loadPlan(), repo.listWeights().catch(() => [])]);
       if (!alive) return;
       setGoals(g);
       setProfile(p);
       setPlan(existingPlan);
+      setWeighIn(weights[0]);
       setReady(true);
     })();
     return () => {
       alive = false;
     };
   }, []);
+
+  // Again after any write, and on a change of tab: the weigh-in boxes only tell
+  // their own card.
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    void getRepository()
+      .then((repo) => repo.listWeights())
+      .then((weights) => alive && setWeighIn(weights[0]))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [ready, nonce, tab]);
 
   // A cross-app action wrote something (another app logged a food, the
   // assistant fixed a quantity): refresh whatever is on screen.
@@ -262,9 +280,10 @@ export function App() {
   // back to the separately-stored goals otherwise.
   const effectiveGoals = useMemo(() => targetsToGoals(plan, goals), [plan, goals]);
   // What the screens show of it, and whether there is a target at all: the
-  // safety check answers decide both, and outlive the plan.
-  const shownPlan = useMemo(() => planToShow(plan, profile), [plan, profile]);
-  const tracksCalories = planTracksCalories(plan, profile);
+  // safety check answers and the weight by now decide both, and outlive the plan.
+  const person = useMemo(() => atWeightNow(profile, plan, weighIn), [profile, plan, weighIn]);
+  const shownPlan = useMemo(() => planToShow(plan, person), [plan, person]);
+  const tracksCalories = planTracksCalories(plan, person);
 
   const openAdd = useCallback(
     (meal: MealType, mode: AddMode = "search", returnTo: Tab = "diary") => {
@@ -540,7 +559,7 @@ export function App() {
         ) : tab === "plan" ? (
           <PlanScreen
             nonce={nonce}
-            profile={profile}
+            profile={person}
             plan={shownPlan}
             tracksCalories={tracksCalories}
             goals={effectiveGoals}

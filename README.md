@@ -51,7 +51,11 @@ The tabs are Diary, Add, Plan and Journal; Settings is the cog in the header.
   or with a heart condition on a logging-only plan with no calorie target, made
   in the app without the AI; no number, "left" or "over" is shown or handed out for it.
   Those answers stay on the profile when the plan goes, and only "Delete everything"
-  drops them. The Plan tab holds the
+  drops them. Losing weight gets the same plan when the weight now (the newest
+  weigh-in) or the goal is under BMI 18.5 for the person's height; gaining or
+  staying there is a normal plan. A daily target typed by hand is not saved under
+  1,200 calories (1,500 unless the sex is female), the lowest the app sets itself.
+  The Plan tab holds the
   daily targets, the weekly movement goal and its progress, and the weight graph
   with a weigh-in, history and BMI.
 - **Journal** — a month grid, a day's timeline of food, water, sleep, symptoms,
@@ -225,8 +229,8 @@ units, defaults and "pass X or Y" live in the description text. Conventions:
   are registered at startup, agreement or not, so a call before it gets that
   answer rather than none.
 - **`tracksCalories: false`** means the user has no calorie target (the safety
-  gate puts under-18, pregnant and heart-condition users on a logging-only
-  plan). Nothing then carries a target, a "remaining" or an "over", and the
+  gate puts under-18, pregnant and heart-condition users, and anyone losing
+  weight below the healthy range, on a logging-only plan). Nothing then carries a target, a "remaining" or an "over", and the
   reason never leaves the app.
 - **Writes that miss say so.** Updating or deleting an id that doesn't exist
   fails with the reason instead of reporting success; `dayEntries` lists a

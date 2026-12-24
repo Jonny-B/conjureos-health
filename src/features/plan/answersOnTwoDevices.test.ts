@@ -63,7 +63,7 @@ const save = async (d: Device, change: Partial<SafetyIntake> = {}, body: Body = 
   const { plan, profile, seen } = open ?? (await opened(d));
   const safety = { ...answers(), ...seen, ...change } as SafetyIntake;
   const ctx = { currentProfile: profile, currentGoals: DEFAULT_GOALS, seen };
-  const mode = resolveSafeMode("eat_better", safety);
+  const mode = resolveSafeMode("eat_better", safety, { direction: "maintain" });
   const modifies = plan && decidePlanEdit(plan, { mode, goalText: "", startDate: plan.startDate }) === "modify";
   return as(d, async () => {
     const stored = await latestPlan();

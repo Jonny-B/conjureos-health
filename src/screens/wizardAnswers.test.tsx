@@ -126,6 +126,84 @@ describe("someone the safety check gates (H4)", () => {
   });
 });
 
+describe("losing weight below the healthy range (ConjureOS bug hunt D11, SW1)", () => {
+  const LINE = "That weight is below the healthy range for your height. Talk to a doctor or dietitian first.";
+  const about = async (weight: string, goal: string) => {
+    await type("Age", "25");
+    await pickSex("female");
+    await type("Height", "170");
+    await type("Weight", weight);
+    await type("Goal weight", goal);
+  };
+
+  it("is said at the goal weight, and gets the logging plan with nothing asked of the AI", async () => {
+    const out = await wizard(null);
+    await about("45", "38");
+    expect(container.textContent).toContain(LINE);
+    // It can be changed right there.
+    expect(field("Goal weight").value).toBe("38");
+    await tap("Continue");
+    await tap("Build my plan");
+    expect(container.textContent).toContain(LINE);
+    expect(container.textContent).not.toMatch(/kcal|Tweak it/);
+    await tap("Start plan");
+    expect(complete).not.toHaveBeenCalled();
+    expect(out.plan).toMatchObject({ mode: "logging_only", targets: { dailyCalories: null } });
+    expect(out.profile).toMatchObject({ heightCm: 170, weightKg: 45, goalWeightKg: 38 });
+  });
+
+  it.each([
+    ["a goal below it from a weight in it", "60", "52,5", true],
+    ["a goal in it, with a decimal comma", "60", "53,5", false],
+    ["gaining from below it", "45", "50", false],
+    ["staying below it", "45", "", false],
+    ["a goal still being typed", "60", "5", false],
+  ])("counts %s", async (_what, weight, goal, said) => {
+    await wizard(null);
+    await about(weight, goal);
+    expect(container.textContent!.includes(LINE)).toBe(said);
+    expect(button("Continue").disabled).toBe(false);
+  });
+
+  it("is the same in pounds", async () => {
+    // 5 ft 7 in: the range starts at 118.1 lb.
+    await wizard({ ...person, units: "imperial", heightCm: 170.18, weightKg: 60, goalWeightKg: undefined });
+    await type("Goal weight", "117,5");
+    expect(container.textContent).toContain(LINE);
+    await type("Goal weight", "118.5");
+    expect(container.textContent).not.toContain(LINE);
+  });
+
+  it("is not said to someone the answers gate, or without a height", async () => {
+    await wizard(null);
+    await about("45", "38");
+    await type("Height", "");
+    expect(container.textContent).not.toContain(LINE);
+    expect(button("Continue").disabled).toBe(true);
+    await type("Height", "170");
+    expect(container.textContent).toContain(LINE);
+    await type("Age", "16");
+    expect(container.textContent).not.toContain(LINE);
+  });
+
+  it("takes the target off a plan that is edited, and gives it back with a goal in the range", async () => {
+    const thin = { ...person, heightCm: 170, weightKg: 45, goalWeightKg: 38 };
+    // As App opens it: shown without its target (features/plan/display.ts).
+    const out = await wizard(thin, planOf({ mode: "logging_only", targets: { dailyCalories: null } }));
+    await tap("Continue");
+    await tap("Review changes");
+    expect(container.textContent).toContain("This plan has no calorie target.");
+    expect(container.textContent).toContain(LINE);
+    await tap("Save changes");
+    expect(out.plan).toMatchObject({ id: "p1", mode: "logging_only", targets: { dailyCalories: null } });
+    await wizard(out.profile, out.plan);
+    await type("Goal weight", "54");
+    expect(container.textContent).not.toContain(LINE);
+    await tap("Continue");
+    expect(button("Rebuild my plan")).toBeDefined();
+  });
+});
+
 describe("answers nobody gave (Health review 4, live finding L25)", () => {
   it("asks for the sex, which starts unanswered, when a target is worked out from it", async () => {
     await wizard(null);

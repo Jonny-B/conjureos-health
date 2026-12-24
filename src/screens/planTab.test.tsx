@@ -98,6 +98,68 @@ describe("someone the safety check gates", () => {
   });
 });
 
+describe("someone losing weight below the healthy range (ConjureOS bug hunt D11, SW1)", () => {
+  const thin: Profile = { ...person, heightCm: 170, weightKg: 45, goalWeightKg: 38, direction: "lose" };
+  const why = "That weight is below the healthy range for your height. Talk to a doctor or dietitian first.";
+
+  it("sees no target on a plan from before, and why on the Plan tab", async () => {
+    const text = await show({ ...plan, targets: { dailyCalories: 1200 } }, thin);
+    expect(text).not.toMatch(/1,?200|1,700|2,000|Calorie Budget|Daily targets/);
+    expect(text).toContain(`No calorie target · until 2026-12-28Goal weight 38 kg. ${why} Check my weights`);
+    expect(text.split(why)).toHaveLength(2);
+  });
+  it("is told of the weight now when it is that one", async () => {
+    expect(await show(plan, { ...thin, weightKg: 53, goalWeightKg: 54 })).toContain(`Weight now 53 kg. ${why}`);
+  });
+  it("is told nothing in the healthy range, or when gaining", async () => {
+    for (const p of [person, { ...person, goalWeightKg: 75, direction: "lose" as const }, { ...thin, goalWeightKg: 55, direction: "gain" as const }]) {
+      const text = await show(plan, p);
+      expect(text).toContain("1,700");
+      expect(text).not.toContain("healthy range");
+    }
+  });
+});
+
+describe("a daily target typed by hand (ConjureOS bug hunt D11, SW1)", () => {
+  const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+  const tap = async (label: string) => {
+    await act(async () => button(label).click());
+    await settle();
+  };
+  const type = (label: string, typed: string) =>
+    act(async () => {
+      const el = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, typed);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const calories = async () => (await (await getRepository()).getPlan())?.targets?.dailyCalories;
+
+  it("is not saved under the floor, and says why", async () => {
+    await show(plan, person);
+    await tap("Adjust");
+    await type("Calories", "300");
+    await tap("Save targets");
+    expect(await calories()).toBeUndefined();
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("The lowest this app sets is 1,200 calories a day. For less, talk to a doctor or dietitian first.");
+    await type("Calories", "1,200");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await tap("Save targets");
+    expect(await calories()).toBe(1200);
+  });
+  it("stays as it was saved before, until it is edited", async () => {
+    const low = { ...plan, targets: { dailyCalories: 900, protein: 80, carbs: 90, fat: 30 } };
+    const repo = await getRepository();
+    await repo.savePlan(low);
+    expect(await show(low, person)).toContain("900 cal a day");
+    await tap("Adjust");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await type("Protein grams", "90");
+    await tap("Save targets");
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect((await repo.getPlan())!.targets).toEqual(low.targets);
+  });
+});
+
 it("says when a plan counts on an age nobody typed", async () => {
   expect(await show(plan, { ...person, age: 30 })).toContain("This plan takes your age as 30");
   expect(await show(plan, person)).not.toContain("takes your age");

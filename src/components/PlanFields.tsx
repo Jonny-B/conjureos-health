@@ -3,6 +3,8 @@ import type { ActivityLevel, GoalDirection, Profile, Sex } from "../types";
 import { ACTIVITY_LABELS } from "../features/goals";
 import { NumberField, parseTyped } from "./NumberField";
 import { cmToIn, inToCm, weightToDisplay, weightToKg, weightUnit } from "../features/units";
+import { LOW_WEIGHT_LINE } from "../features/safety/intakeGate";
+import { AlertTriangle } from "./icons";
 
 /**
  * Shared plan/profile field widgets used by BOTH the wizard and the Settings
@@ -250,6 +252,16 @@ export function GoalWeightField({
         </span>
       )}
     </label>
+  );
+}
+
+/** Why a plan to lose weight gets no calorie target (features/safety/intakeGate.ts). */
+export function LowWeightNotice() {
+  return (
+    <div className="notice notice-soft" role="status">
+      <AlertTriangle />
+      <span>{LOW_WEIGHT_LINE}</span>
+    </div>
   );
 }
 

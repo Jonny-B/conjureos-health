@@ -6,9 +6,10 @@
  * fallback can share these without importing each other.
  */
 
-import type { Plan, PlanGoal, PlanMode, Profile, SafetyIntake, Sex } from "../../types";
+import type { Plan, PlanGoal, PlanMode, Profile, SafetyIntake, Sex, WeightEntry } from "../../types";
 import { answersOn, joinAnswers } from "../../data/mergeStores";
-import { requiresLoggingOnly } from "../safety/intakeGate";
+import { todayISO } from "../diary";
+import { requiresLoggingOnly, rulesOutWeightLoss } from "../safety/intakeGate";
 
 /** Everything the wizard gathers before generating a plan. */
 export interface PlanInput {
@@ -57,7 +58,8 @@ export interface GeneratedPlan {
   goals: GeneratedGoal[];
 }
 
-/** Sex-specific daily calorie floor (kcal). Below this a plan is rejected. */
+/** Sex-specific daily calorie floor (kcal). Below this a plan is rejected, and a
+ *  target someone types is not saved. */
 export function kcalFloor(sex: Sex | undefined): number {
   if (sex === "female") return 1200;
   return 1500; // male + unspecified default
@@ -84,11 +86,12 @@ export function safetyAnswers(plan: Checked, profile: Profile | null | undefined
 /**
  * Whether the user logs food against a calorie target at all.
  *
- * False for anyone the safety check gates: under 18, pregnant or postpartum, or
- * with a heart condition (features/safety/intakeGate.ts). That is a
- * `logging_only` plan, the mode the check forces; the latest answers, when the
- * plan is gone or older than they are; and an age under 18 on the profile,
- * whatever else is stored. Those users log food with no budget, so nothing (the
+ * False for anyone the safety check gates: under 18, pregnant or postpartum,
+ * with a heart condition, or losing weight below the healthy range
+ * (features/safety/intakeGate.ts). That is a `logging_only` plan, the mode the
+ * check forces; the latest answers and weights, when the plan is gone or older
+ * than they are; and an age under 18 on the profile, whatever else is stored.
+ * Those users log food with no budget, so nothing (the
  * diary, Ask Health, or another app reading through an action) may show them a
  * target, a "remaining", or an "over". Callers outside the app get this boolean
  * and never the reason: handing out the mode would tell them which applies.
@@ -100,12 +103,29 @@ export function planTracksCalories(plan: Checked, profile: Profile | null | unde
   return plan?.mode !== "logging_only" && !targetRuledOut(plan, profile);
 }
 
-/** Whether what the person answered, their age included, rules a target out. A
- *  `logging_only` plan can be from before they answered otherwise. */
-export function targetRuledOut(plan: Checked, profile: Profile | null | undefined): boolean {
-  if (profile && profile.age < 18) return true;
+/**
+ * What rules a target out: what the person answered, their age included, or a
+ * weight below the healthy range while the plan is to lose. Null for nothing: a
+ * `logging_only` plan can be from before they answered otherwise. The direction
+ * is the stored one, which the stored target was worked out for, so a plan from
+ * before the weight was checked comes right with nothing rewritten.
+ */
+export function noTargetBecause(plan: Checked, profile: Profile | null | undefined): "answers" | "weight" | null {
+  if (profile && profile.age < 18) return "answers";
   const answers = safetyAnswers(plan, profile);
-  return !!answers && requiresLoggingOnly(answers);
+  if (answers && requiresLoggingOnly(answers)) return "answers";
+  return profile && !profile.placeholderStats && rulesOutWeightLoss(profile) ? "weight" : null;
+}
+
+export function targetRuledOut(plan: Checked, profile: Profile | null | undefined): boolean {
+  return noTargetBecause(plan, profile) !== null;
+}
+
+/** The profile at the person's weight by now: the newest weigh-in, unless the
+ *  plan is as new, whose weight was typed or weighed when it was made. */
+export function atWeightNow(profile: Profile | null, plan: Checked, weighIn: WeightEntry | undefined): Profile | null {
+  if (!profile || !weighIn || (plan && weighIn.date <= todayISO(new Date(plan.createdAt)))) return profile;
+  return { ...profile, weightKg: weighIn.weightKg };
 }
 
 /** The ages older versions filled in themselves: 30 to start with, 28 for a box

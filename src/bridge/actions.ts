@@ -67,7 +67,7 @@
  *     re-bases every number in the app and the user may never notice.
  *   - Why a user has no calorie target. Reads say `tracksCalories: false` and
  *     carry no target; the plan mode behind it (the safety gate: under 18,
- *     pregnant, a heart condition) never leaves the app.
+ *     pregnant, a heart condition, too low a weight) never leaves the app.
  *   - Symptom and sleep NOTES on read. Labels, severity and time go out; the
  *     free text stays on device, the same rule the AI summary follows.
  *
