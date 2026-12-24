@@ -36,6 +36,8 @@ export interface WizardBody {
   age?: number;
   activityLevel?: Profile["activityLevel"];
   units?: Profile["units"];
+  /** For a new plan: the same with every box as it read, changed here or not. */
+  shown?: WizardBody;
 }
 
 /** Load the active plan, or null (Supabase throws → treated as no plan). */
@@ -133,6 +135,13 @@ const blankProfile = (): Profile => ({ ...DEFAULT_PROFILE, placeholderStats: tru
 const storedProfile = async (otherwise: Profile | null): Promise<Profile> =>
   (await (await getRepository()).getProfile().catch(() => null)) ?? otherwise ?? blankProfile();
 
+/** The profile to save with a new plan. None stored by now means everything was
+ *  deleted on another device since the wizard opened: its boxes are all there is. */
+async function profileWith(body: WizardBody, currentProfile: Profile | null): Promise<Profile> {
+  const stored = await (await getRepository()).getProfile().catch(() => currentProfile);
+  return stored || !body.shown ? mergeBodyIntoProfile(stored ?? currentProfile ?? blankProfile(), body) : mergeBodyIntoProfile(blankProfile(), body.shown);
+}
+
 /** The answers in force with those the person gave in the wizard. An age that
  *  was typed is an answer, also when it is in the same band. */
 const answersGiven = (before: SafetyIntake | undefined, ctx: CommitContext, edited: SafetyIntake, body?: WizardBody): SafetyIntake =>
@@ -181,7 +190,7 @@ export async function commitNewPlan(
   // null. A null profile makes the cog fall back to DEFAULT_PROFILE (and older
   // code could then cement those defaults), which reads as "my stats reverted to
   // default" after a reload. Fall back to the current profile, else DEFAULT.
-  const profile: Profile = { ...mergeBodyIntoProfile(await storedProfile(ctx.currentProfile), ctx.body ?? {}), safety };
+  const profile: Profile = { ...(await profileWith(ctx.body ?? {}, ctx.currentProfile)), safety };
   await persist("your profile", repo.saveProfile(profile));
 
   const goals = targetsToGoals(plan, ctx.currentGoals);

@@ -268,19 +268,23 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
   const inputsValid = age != null && (!tracksFood || (sex != null && heightCm != null && weightKg != null));
 
+  const bodyOf = (pick: typeof changed): WizardBody => ({
+    age: pick(age, opened.age),
+    sex: pick(sex, opened.sex),
+    activityLevel: pick(activityLevel, opened.activityLevel),
+    units: pick(unitPref, opened.units),
+    ...(tracksFood && {
+      heightCm: pick(heightCm, opened.heightCm),
+      weightKg: pick(weightKg, opened.weightKg),
+      // Null, not absent: an emptied box takes the stored goal weight away.
+      goalWeightKg: pick(goalWeightKg ?? null, opened.goalWeightKg ?? null),
+    }),
+  });
   /** The body stats changed here, to reconcile into the profile on commit (shared
    *  by the new-plan and modify-in-place paths). */
   const buildBody = (): WizardBody => ({
-    age: changed(age, opened.age),
-    sex: changed(sex, opened.sex),
-    activityLevel: changed(activityLevel, opened.activityLevel),
-    units: changed(unitPref, opened.units),
-    ...(tracksFood && {
-      heightCm: changed(heightCm, opened.heightCm),
-      ...(weightTouched.current ? { weightKg: changed(weightKg, opened.weightKg) } : { weighedKg }),
-      // Null, not absent: an emptied box takes the stored goal weight away.
-      goalWeightKg: changed(goalWeightKg ?? null, opened.goalWeightKg ?? null),
-    }),
+    ...bodyOf(changed),
+    ...(tracksFood && !weightTouched.current ? { weightKg: undefined, weighedKg } : {}),
   });
 
   /** Save once, however often the button is pressed. */
@@ -305,7 +309,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
       // 0 means "not tracking" — store it as absent rather than a zero target.
       ...(weeklyExerciseDays > 0 ? { weeklyExerciseDays } : {}),
     };
-    void saveOnce(() => onComplete(plan, buildBody(), answered));
+    void saveOnce(() => onComplete(plan, { ...buildBody(), shown: bodyOf((is) => is) }, answered));
   };
 
   /** Commit an in-place plan modification (edit mode, non-forking change). */

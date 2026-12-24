@@ -24,6 +24,7 @@ vi.mock("../bridge/ai", async (orig) => ({
 const { __resetRepository, getRepository } = await import("../data/repository");
 const { commitNewPlan, latestPlan, modifyPlanInPlace } = await import("../features/plan/planService");
 const { vfs } = await import("../bridge/vfs");
+const { recordAiJournalConsent } = await import("../features/aiConsent");
 const { WizardScreen } = await import("./WizardScreen");
 const { SettingsSheet } = await import("./SettingsSheet");
 
@@ -224,6 +225,27 @@ describe("editing a plan", () => {
     expect(typed.safety).toMatchObject({ ageGiven: true });
     expect(typed.profile).toMatchObject({ age: 33, goalWeightKg: 68, weightKg: 75, direction: "lose" });
   });
+
+  it.each([["for a plan with a target", false], ["for one without", true]])(
+    "keeps what its boxes read when everything was deleted on another device since it opened, %s (merge review 3, nit 1)",
+    async (_what, cardiacFlag) => {
+      await recordAiJournalConsent(false);
+      const answeredAt = "2026-12-01T00:00:00.000Z";
+      const out = await wizard({ ...person, age: 42, sex: "male", units: "imperial", safety: { ...planOf({}).safety, ageBand: "40_59", cardiacFlag, answeredAt } });
+      // Nothing is stored, and App has heard so.
+      out.profile = null;
+      await tap("Continue");
+      await tap("Build my plan");
+      for (let i = 0; i < 99 && !button("Start plan"); i++) await settle();
+      await tap("Start plan");
+      const stored = await (await getRepository()).getProfile();
+      expect(stored).toMatchObject({ age: 42, sex: "male", units: "imperial", safety: { ageBand: "40_59", cardiacFlag } });
+      // One without a target asks for no body numbers.
+      if (cardiacFlag) expect(stored).toMatchObject({ placeholderStats: true });
+      else expect(stored).toMatchObject({ heightCm: 168, weightKg: 75, goalWeightKg: 70, direction: "lose" });
+      expect(!!stored!.placeholderStats).toBe(cardiacFlag);
+    },
+  );
 
   it("leaves an age that was corrected on another device since it opened, and does not show the old one again (M2)", async () => {
     const repo = await getRepository();
