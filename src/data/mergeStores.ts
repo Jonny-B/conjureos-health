@@ -357,11 +357,13 @@ const notesOf = (store: StoreShape): SyncNotes => withNotes(store).sync!;
  * this device's clock is behind.
  */
 export function changeTime(store: StoreShape, now: number): string {
-  const { changed, planSet, ticks, rows, deleted, cleared, days } = notesOf(store);
+  const { changed, planSet, ticks, rows, deleted, cleared, days, answers } = notesOf(store);
   let last = "";
   const all = [changed, { planSet }, ticks, cleared, ...[rows, deleted, days].flatMap((x) => Object.values(x ?? {}))];
   for (const times of all) for (const t of Object.values(times ?? {})) if (t && isDated(t) && t > last) last = t;
   for (const kind of LISTS) last = max(last, clearMade(cleared[kind]));
+  // An answer that outlived its plan can be later than all of these.
+  for (const s of [answersOf(store.profile), answersOn<Answers>(store.plan), answers]) last = max(last, s?.answeredAt);
   return max(iso(now), last && iso(Date.parse(last) + 1));
 }
 

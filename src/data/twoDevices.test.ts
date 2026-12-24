@@ -642,6 +642,51 @@ describe("the agreement to keep health data", () => {
     },
   );
 
+  // The other device's clock says it was all written after the delete (bug hunt
+  // D8, third merge review S1).
+  it.each([[0, "heard"], [60, "heard"], [24 * 60, "heard"], [60, "not heard"]])(
+    "what another device %i min ahead saved is deleted at the agreement screen too, and nothing it logs after (%s before)",
+    async (ahead, heard) => {
+      await bothOpen();
+      desk.clock = ahead * MIN;
+      phone.agreed = false;
+      later(10 * MIN);
+      await desk.open();
+      const said = { ageBand: "18_39", pregnant: true, answeredAt: new Date(Date.now() + desk.clock).toISOString() };
+      await desk.on(async (r) => {
+        await r.saveProfile({ ...DEFAULT_PROFILE, weightKg: 91, safety: said } as unknown as Profile);
+        await r.savePlan(plan("walks", { createdAt: said.answeredAt, safety: said } as unknown as Partial<Plan>));
+        await r.saveGoals({ calories: 1500, protein: 90, carbs: 150, fat: 50 });
+        await r.upsertWeight({ date: DAY, weightKg: 91 });
+        await r.saveDayLog(DAY, { goalsCompleted: ["g"] });
+        await r.addWater({ date: DAY, ml: 250 });
+        await r.addWater({ date: DAY, ml: 500 });
+        await log("Eggs")(r);
+      });
+      desk.sync();
+      later(MIN);
+      phone.sync();
+      if (heard === "heard") await phone.open();
+      await phone.on(async (r) => {
+        for (const clear of ["clearPlan", "clearGoals", "clearDiary", "clearWeights", "clearWorkoutHistory", "clearWater", "clearProfile", "clearGoals"] as const) await r[clear]();
+      });
+      const { v, updatedAt, sync, ...left } = JSON.parse(phone.files.get("store.json")!);
+      expect(left).toEqual({ profile: null, goals: null, diary: [], weights: [], plan: null, dayLogs: {}, workoutSessions: [], sleep: [], water: [], symptoms: [] });
+      expect(phone.files.get("store.json")).not.toMatch(/pregnant|walks/);
+      expect(await phone.on((r) => r.deletionsReachedAccount())).toBe(true);
+      expect(await phone.on((r) => r.holdsAnything())).toBe(false);
+      phone.sync();
+      // It had not heard of it.
+      phone.agreed = true;
+      later(MIN);
+      await desk.on(log("Soup"));
+      await settle();
+      expect(await names(phone)).toEqual(["Soup"]);
+      expect(await names(desk)).toEqual(["Soup"]);
+      expect(await desk.on((r) => r.getProfile())).toBeNull();
+    },
+  );
+
   it("so is what another device logged in the last minutes before, and nothing it logs after", async () => {
     await bothOpen();
     later(10 * MIN);
@@ -661,6 +706,31 @@ describe("the agreement to keep health data", () => {
     await settle();
     expect(await names(phone)).toEqual(["Soup"]);
     expect(await names(desk)).toEqual(["Soup"]);
+  });
+
+  it("a safety answer that outlived its plan goes with everything else, though its clock was an hour ahead", async () => {
+    await bothOpen();
+    await phone.on((r) => r.savePlan(plan("walks")));
+    await settle();
+    // Ended here before it heard of the answer.
+    later(MIN);
+    await phone.on((r) => r.clearPlan());
+    desk.clock = 60 * MIN;
+    await desk.on(async (r) => {
+      const at = new Date().toISOString();
+      await r.savePlan({ ...(await r.getPlan())!, safety: { pregnant: true, answeredAt: at, times: { pregnant: at } } } as unknown as Plan);
+    });
+    desk.sync();
+    phone.sync();
+    await phone.open();
+    expect(phone.files.get("store.json")).toMatch(/pregnant/);
+    later(MIN);
+    await phone.on(async (r) => {
+      await r.clearPlan();
+      await r.clearProfile();
+    });
+    await settle();
+    for (const d of [phone, desk]) expect(d.files.get("store.json")).not.toMatch(/pregnant/);
   });
 
   it("what is deleted on another device goes from this one too, and nothing else of it is taken in", async () => {

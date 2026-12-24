@@ -474,10 +474,29 @@ export class MockRepository implements Repository {
     return result;
   }
 
+  /** The same for a delete. Without the agreement the account's file is not taken
+   *  in, and by its device's clock it may all be from later than now: what is
+   *  deleted here is deleted from what that says as well, whatever its times. */
+  private async remove(fn: (s: StoreShape, now: number) => void): Promise<void> {
+    await this.mutate(fn);
+    if (await this.mayExchange()) return;
+    const file = await readFile();
+    const theirs = typeof file === "string" ? null : parseStore(file.text);
+    if (!theirs) return;
+    const all = mergeStores(this.store, theirs);
+    const draft = draftOf(all);
+    fn(draft, Date.now());
+    noteChanges(all, draft, changeTime(all, Date.now()));
+    if (!this.takeIn(removalsOf(draft))) return;
+    this.unsent = this.removals = true;
+    this.keep();
+    await this.syncFile();
+  }
+
   /** Empty these lists for good, damaged copies of the store included: what is
    *  in those cannot be told apart. */
   private async clear(...kinds: ListKind[]): Promise<void> {
-    await this.mutate((s, now) => clearRows(s, now, ...kinds));
+    await this.remove((s, now) => clearRows(s, now, ...kinds));
     try {
       localStore()?.removeItem(LOCAL_DAMAGED_KEY);
     } catch {
@@ -773,7 +792,7 @@ export class MockRepository implements Repository {
   }
 
   async clearProfile(): Promise<void> {
-    await this.mutate((s, now) => clearOne(s, now, "profile"));
+    await this.remove((s, now) => clearOne(s, now, "profile"));
   }
 
   async getGoals(): Promise<Goals> {
@@ -787,7 +806,7 @@ export class MockRepository implements Repository {
   }
 
   async clearGoals(): Promise<void> {
-    await this.mutate((s, now) => clearOne(s, now, "goals"));
+    await this.remove((s, now) => clearOne(s, now, "goals"));
   }
 
   async listDiary(date: string): Promise<DiaryEntry[]> {
@@ -997,7 +1016,7 @@ export class MockRepository implements Repository {
   }
 
   async clearPlan(): Promise<void> {
-    await this.mutate((s, now) => clearOne(s, now, "plan"));
+    await this.remove((s, now) => clearOne(s, now, "plan"));
   }
 
   async getDayLog(date: string): Promise<DailyCheckoff | null> {
