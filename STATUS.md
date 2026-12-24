@@ -1,6 +1,6 @@
 # Conjure Health, project status
 
-> **2026-12-24, 1.47.1, on the dev store.** The summary Chat may read is written only when something in it changed, and the copies ConjureOS keeps of it go with it (live test D8, Q4): with two devices open they piled up, and withdrawing the AI agreement left them.
+> **2026-12-24, 1.47.1, on the dev and prod stores.** The summary Chat may read is written only when something in it changed, and the copies ConjureOS keeps of it go with it (live test D8, Q4): with two devices open they piled up, and withdrawing the AI agreement left them.
 >
 > **2026-12-24, 1.47.0, on the dev store. ConjureOS bug hunt, area 8 (our own apps).** Two devices on one account keep each other's data: every row, answer and delete carries when it was made (`src/data/mergeStores.ts`, the same file in Conjure Fitness), so an older copy no longer overwrites a newer one and what was deleted stays deleted. A yes to a safety question (pregnant, heart, under 18) is never lost to an older no; the Plan tab says when the safety answers are why there is no calorie target, with a way to change them. Delete everything reaches the account, on the agreement screen too. Known limits, for the ConjureOS file-sync round: a device whose clock runs ahead can win with a later-dated no; one still on 1.46.1 can bring deletes back until it updates; so can one offline for over a year.
 
