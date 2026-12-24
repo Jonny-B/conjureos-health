@@ -38,6 +38,7 @@ vi.mock("../bridge/vfs", () => ({
     exists: async (p: string) => files[p] !== undefined,
     read: async (p: string) => files[p]!,
     rm: async (p: string) => void delete files[p],
+    ls: async () => Object.keys(files),
   },
 }));
 
@@ -171,5 +172,31 @@ describe("the summary exists only under the AI agreement", () => {
     expect(files[SUMMARY_PATH]).toBeDefined();
     await removeNutritionSummary();
     expect(files[SUMMARY_PATH]).toBeUndefined();
+  });
+
+  // Two devices with Health open left a copy at every change, and withdrawing the
+  // agreement left them all behind (live test D8, Q4).
+  it("takes away the copies ConjureOS keeps of it, when it is written and when it is removed", async () => {
+    agree();
+    files[`${SUMMARY_PATH}.conflict.1`] = "{}";
+    files["store.json.conflict.1"] = "{}";
+    await writeNutritionSummary();
+    expect(Object.keys(files).sort()).toEqual([AI_CONSENT_PATH, SUMMARY_PATH, "store.json.conflict.1"].sort());
+    files[`${SUMMARY_PATH}.conflict.2`] = "{}";
+    files[`${SUMMARY_PATH}.conflict-3`] = "{}";
+    expect(await removeNutritionSummary()).toBe(true);
+    expect(Object.keys(files).sort()).toEqual([AI_CONSENT_PATH, "store.json.conflict.1"].sort());
+  });
+
+  it("is not written again when only the time has changed", async () => {
+    agree();
+    await writeNutritionSummary();
+    const first = JSON.stringify({ ...JSON.parse(files[SUMMARY_PATH]!), updatedAt: "earlier" });
+    files[SUMMARY_PATH] = first;
+    await writeNutritionSummary();
+    expect(files[SUMMARY_PATH]).toBe(first);
+    state.diary = [];
+    await writeNutritionSummary();
+    expect(files[SUMMARY_PATH]).not.toBe(first);
   });
 });
