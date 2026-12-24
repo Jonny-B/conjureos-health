@@ -15,7 +15,7 @@
 import { aiErrorMessage, isAiAvailable, type ChatMessage } from "../../bridge/ai";
 import { readJson, writeJson } from "../../bridge/vfs";
 import { getRepository } from "../../data/repository";
-import { daySnapshot, effectiveTargets, recentSnapshots, renderDayForPrompt, renderRecentForPrompt } from "../dataApi";
+import { daySnapshot, effectiveTargets, recentSnapshots, renderDayForPrompt, renderRecentForPrompt, whyNoTarget } from "../dataApi";
 import { currentAiAgreement, hasAiJournalConsent } from "../aiConsent";
 import { completeUnderAgreement, isAiNotAgreed, takeAiTicket } from "../aiGate";
 import { healthConsentGeneration, healthConsentGranted } from "../healthConsent";
@@ -155,6 +155,15 @@ const NO_TARGET_NOTE =
   "under 18, pregnant or recently postpartum, or have a heart condition. Do not suggest losing weight, a " +
   "calorie limit or a target weight. For how much they should eat, point them to their doctor.";
 
+/** The same for someone set on losing weight below the healthy range. It says
+ *  what to do and nothing of them, as no line of the AI agreement names this. */
+const NO_LOSS_NOTE =
+  "Do not suggest losing weight, a calorie limit or a target weight to this user, and do not help them eat " +
+  "less. For how much they should eat, point them to a doctor or dietitian.";
+
+const noTargetNote = async (): Promise<string> =>
+  (await whyNoTarget().catch(() => null)) === "weight" ? NO_LOSS_NOTE : NO_TARGET_NOTE;
+
 /**
  * Everything Ask Health should already know before the user says a word.
  *
@@ -206,7 +215,7 @@ async function askContext(): Promise<string> {
     const weightKg = weights[0]?.weightKg ?? stats?.weightKg;
     if (weightKg) bio.push(`Weight: ${fmtWeight(weightKg, units)}.`);
     if (!today.tracksCalories) {
-      bio.push(NO_TARGET_NOTE);
+      bio.push(await noTargetNote());
     } else if (stats?.direction) {
       const dir =
         stats.direction === "lose"
@@ -364,7 +373,7 @@ export async function askHealth(
     from.kind === "ask"
       ? await askContext()
       : (await effectiveTargets().catch(() => null))?.tracksCalories === false
-        ? NO_TARGET_NOTE
+        ? await noTargetNote()
         : "";
   // Reading today takes several reads, and a withdrawal can land during any
   // of them, here or on another device. So the ticket goes to the gate, which

@@ -157,6 +157,18 @@ describe("askHealth", () => {
     expect(system).not.toContain("\u2014");
   });
 
+  // ConjureOS bug hunt D11, SW1.
+  it.each(["ask", "patterns"] as const)("is told not to help someone lose weight below the healthy range, and not why (%s)", async (kind) => {
+    const { askHealth, newPatternsRun, ASK_FROM_HOME } = await import("./ask");
+    complete.mockResolvedValue("ok");
+    plan = { mode: "eat_better" };
+    profileExtra = { heightCm: 170, weightKg: 45, goalWeightKg: 38 };
+    await askHealth("How do I get to 38 kg?", [], kind === "ask" ? ASK_FROM_HOME : newPatternsRun());
+    const { system } = sentRequest();
+    expect(system).toContain("Do not suggest losing weight, a calorie limit or a target weight to this user");
+    expect(system).not.toMatch(/Goal: losing|2200 cal|under 18, pregnant|38 kg/);
+  });
+
   // Health review 2: the answers outlive the plan, and an age under 18 counts.
   it.each([{ safety: { pregnant: true } }, { age: 15 }])("tells it so without a plan too (%j)", async (extra) => {
     const { askHealth } = await import("./ask");

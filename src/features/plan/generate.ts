@@ -19,6 +19,7 @@ import { macrosForCalories } from "../goals";
 import { fmtHeight, kgToLb } from "../units";
 import type { GeneratedGoal, GeneratedPlan, PlanInput } from "./model";
 import { modeTracksFood } from "./model";
+import { belowHealthyWeight } from "../safety/intakeGate";
 import { validatePlan } from "./validate";
 import { fallbackPlan } from "./fallbackTemplates";
 import { toIntInRange } from "../num";
@@ -41,6 +42,7 @@ Rules:
 - "dailyCalorieTarget" is optional — if unsure, use null; the app supplies its own number.
 - 3 to 6 goals, each a short daily/weekly action tied to their goal. Use "nutrition" for food and "habit" for everything else.
 - No exercise or workout goals of any kind: this app tracks food, and movement is tracked separately.
+- Never plan weight loss, or eating less, for someone whose weight is, or whose goal in their own words would be, below a BMI of 18.5 for their height. Plan steady, regular meals instead.
 - Output ONLY the JSON. No prose, no markdown fences.`;
 
 const MAX_GOALS = 8;
@@ -68,6 +70,9 @@ function buildUserPrompt(input: PlanInput, priorReasons?: string[]): string {
       const dir = input.weightKg && input.goalWeightKg < input.weightKg ? "lose" : input.weightKg && input.goalWeightKg > input.weightKg ? "gain" : "reach";
       const shown = imperial ? `${Math.round(kgToLb(input.goalWeightKg))} lb` : `${input.goalWeightKg} kg`;
       lines.push(`Goal weight: ${shown} (they want to ${dir} weight to reach it) — reference it in the plan.`);
+    }
+    if (belowHealthyWeight(input.weightKg, input.heightCm)) {
+      lines.push("Their weight is below the healthy range for their height: nothing in the plan may be about losing weight or eating less, whatever their goal says.");
     }
     if (input.age) lines.push(`Age: ${input.age}.`);
     if (input.sex) lines.push(`Sex (for calorie floor only): ${input.sex}.`);
@@ -289,7 +294,8 @@ export interface CreatePlanResult {
  * having worked, and no retry. Never throws otherwise.
  *
  * Someone the safety check gates (under 18, pregnant or postpartum, a heart
- * condition) gets the built-in logging plan. The AI is not asked to design a
+ * condition, losing weight below the healthy range) gets the built-in logging
+ * plan. The AI is not asked to design a
  * diet for them, so nothing is sent and no agreement is needed.
  */
 export async function createPlan(

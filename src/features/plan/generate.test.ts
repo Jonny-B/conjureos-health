@@ -168,6 +168,16 @@ describe("createPlan", () => {
     expect(msg).not.toContain("UNITS:");
   });
 
+  // ConjureOS bug hunt D11, SW1: no goal weight, so the target only holds their
+  // weight, and their own words may still ask for less.
+  it("tells the AI not to plan a loss for someone below the healthy range", async () => {
+    complete.mockResolvedValue(GOOD_CORE);
+    await createPlan({ ...input, goalText: "lose 5 kg", weightKg: 50 }, liability);
+    expect(messageOf(0)).toContain("nothing in the plan may be about losing weight or eating less");
+    await createPlan(input, liability);
+    expect(messageOf(1)).not.toContain("healthy range");
+  });
+
   // (Transport-error → fallback with the thrown message is the try/catch path
   // in createPlan; a mock that throws trips vitest's uncaught-error guard, so
   // it isn't re-asserted here.)

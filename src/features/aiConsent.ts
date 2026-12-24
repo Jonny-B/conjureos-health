@@ -136,6 +136,10 @@ export const AI_FEATURES: readonly string[] = [
  * The no-calorie-target line was corrected in review before v5 shipped, so it
  * stays v5: the answers outlive the plan, and so does what is said of them.
  *
+ * Not bumped for ConjureOS bug hunt D11, SW1. Someone set on losing weight below
+ * the healthy range now gets the plan made in the app, and Ask Health is told
+ * not to help them lose weight instead of their goal. Nothing new is said of them.
+ *
  * The version package.json declares (`conjureos.aiAgreement.version`) is this
  * one: ConjureOS reads it to tell whether an agreement on file still counts.
  */
