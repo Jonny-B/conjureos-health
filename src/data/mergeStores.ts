@@ -61,9 +61,10 @@ export interface SyncNotes {
   rows: Partial<Record<ListKind, Times>>;
   /** Rows deleted, by id. Kept a year (see `forgetOldDeletions`). */
   deleted: Partial<Record<ListKind, Times>>;
-  /** Nothing of this kind from before this moment is kept. "plan" is there for
-   *  the safety answers that were deleted with it. */
-  cleared: Partial<Record<ListKind | "profile" | "plan", string>>;
+  /** Nothing of this kind from before this moment is kept. "answer:pregnant" and
+   *  so on are the safety answers deleted with a plan in Conjure Fitness, and when
+   *  the deleted one was given: one the deleting device had not heard is kept. */
+  cleared: Partial<Record<ListKind | "profile" | `answer:${string}`, string>>;
   /** Safety answers given for a plan after it was ended on another device, in
    *  Conjure Fitness, which keeps them on the plan: they wait for the next one. */
   answers?: Answers;
@@ -221,11 +222,29 @@ export function answersOn<T extends Answers>(plan: { safety?: T; createdAt?: str
   return safety && !safety.answeredAt && plan.createdAt ? { ...safety, answeredAt: plan.createdAt } : safety;
 }
 
-/** Only what was answered after this moment. */
-function answersAfter(answers: Answers | undefined, cleared = ""): Answers | undefined {
-  if (!answers || !cleared) return answers;
-  const left = [...repliesTo(answers)].filter(([, { at }]) => at > cleared);
+type Cleared = SyncNotes["cleared"];
+
+/** Up to when the answers to this question were deleted, "" for never. */
+const deletedTo = (cleared: Cleared, question: string): string => max(cleared.profile, cleared[`answer:${question}`]);
+
+/** Only what was not deleted of these answers. */
+function answersLeft(answers: Answers | undefined, cleared: Cleared): Answers | undefined {
+  const all = [...repliesTo(answers)];
+  const left = all.filter(([question, { at }]) => !deletedTo(cleared, question) || at > deletedTo(cleared, question));
+  if (!answers || left.length === all.length) return answers;
   return left.length ? answersFrom(asideOf(answers), new Map(left)) : undefined;
+}
+
+/** `to`, with what was answered since `known` dated after what was deleted of the
+ *  same question. A clock behind the deleting device's says it was before that,
+ *  and then it would be deleted as well. */
+function answeredSince<T extends Profile | Plan>(to: T, known: Answers | undefined, cleared: Cleared, at: string): T {
+  const own = answersOf(to);
+  const [was, is] = [repliesTo(known), repliesTo(own)];
+  const early = [...is].filter(([q, reply]) => reply.at && reply.at !== was.get(q)?.at && reply.at <= deletedTo(cleared, q));
+  if (!own || !early.length) return to;
+  for (const [question, reply] of early) is.set(question, { ...reply, at });
+  return { ...to, safety: answersFrom(own, is) };
 }
 
 /** `to` with these answers joined to its own. */
@@ -362,14 +381,16 @@ export function clearRows(store: StoreShape, now: number, ...kinds: ListKind[]):
 export function clearOne(store: StoreShape, now: number, kind: SingleKind): void {
   const at = changeTime(store, now);
   const sync = store.sync!;
+  const answers = kind === "plan" && !SAFETY_OUTLIVES_PLAN ? joinAnswers<Answers>(answersOn<Answers>(store.plan), sync.answers) : undefined;
   store[kind] = null;
   sync.changed[kind] = at;
   if (kind === "plan") {
     sync.planSet = at;
     delete sync.ticks;
     delete sync.answers;
-    if (!SAFETY_OUTLIVES_PLAN) sync.cleared.plan = at;
+    for (const [question, given] of repliesTo(answers)) sync.cleared[`answer:${question}`] = max(sync.cleared[`answer:${question}`], given.at || UNDATED);
   } else if (kind === "profile") {
+    for (const key of Object.keys(sync.cleared) as (keyof Cleared)[]) if (key.startsWith("answer:")) delete sync.cleared[key];
     sync.cleared.profile = at;
     delete sync.changed.units;
     delete sync.fields;
@@ -388,8 +409,14 @@ export function draftOf(store: StoreShape): StoreShape {
  *  from a copy that had not heard it. */
 export function noteChanges(before: StoreShape, after: StoreShape, at: string): void {
   const sync = after.sync!;
-  if (after.profile) after.profile = withAnswers(after.profile, answersOf(before.profile));
-  if (after.plan) after.plan = withAnswers(after.plan, before.plan ? answersOn(before.plan) : sync.answers);
+  if (after.profile) {
+    const known = answersOf(before.profile);
+    after.profile = answeredSince(withAnswers(after.profile, known), known, sync.cleared, at);
+  }
+  if (after.plan) {
+    const known = before.plan ? answersOn<Answers>(before.plan) : sync.answers;
+    after.plan = answeredSince(withAnswers(after.plan, known), known, sync.cleared, at);
+  }
   if (text(after.goals) !== text(before.goals)) sync.changed.goals = at;
   noteProfile(before.profile, after.profile, sync, at);
   notePlan(before.plan, after.plan, sync, at);
@@ -504,7 +531,6 @@ function notePlan(was: Plan | null, is: Plan | null, sync: SyncNotes, at: string
   sync.changed.plan = at;
   delete sync.answers;
   const ticks: Times = {};
-  if (!is && !SAFETY_OUTLIVES_PLAN) sync.cleared.plan = at;
   if (!is || is.id !== was?.id) sync.planSet = at;
   else {
     const old = new Map(workoutsOf(was).map((w) => [w.id, w]));
@@ -715,8 +741,11 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
 
   const profileCleared = max(x.cleared.profile, y.cleared.profile);
   if (profileCleared) sync.cleared.profile = profileCleared;
-  const planCleared = max(x.cleared.plan, y.cleared.plan);
-  if (planCleared) sync.cleared.plan = planCleared;
+  for (const key of [...Object.keys(x.cleared), ...Object.keys(y.cleared)] as (keyof Cleared)[]) {
+    const last = max(x.cleared[key], y.cleared[key]);
+    // Deleting the profile takes every answer, and what they were about.
+    if (key.startsWith("answer:") && last > profileCleared) sync.cleared[key] = last;
+  }
   const hasProfile = (store: StoreShape, notes: SyncNotes): boolean =>
     !!store.profile && !(profileCleared && (notes.changed.profile ?? "") <= profileCleared);
 
@@ -750,7 +779,7 @@ export function mergeStores(a: StoreShape, b: StoreShape): StoreShape {
   // safety answers. What was not deleted with it goes to the profile in Conjure
   // Health, and in Fitness to the plan that stands, or the next one.
   const ended = [mine.plan.v, theirs.plan.v].flatMap((v) => (v && v.id !== out.plan?.id ? [answersOn(v)] : []));
-  const left = [x.answers, y.answers, ...ended].map((s) => answersAfter(s, SAFETY_OUTLIVES_PLAN ? profileCleared : planCleared)).reduce(joinAnswers, undefined);
+  const left = [x.answers, y.answers, ...ended].map((s) => answersLeft(s, sync.cleared)).reduce(joinAnswers, undefined);
   if (left && !SAFETY_OUTLIVES_PLAN) {
     if (out.plan) out.plan = withAnswers(out.plan, left);
     else sync.answers = left;

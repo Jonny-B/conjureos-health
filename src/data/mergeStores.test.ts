@@ -8,6 +8,7 @@ import {
   answersOn,
   changeAnswers,
   changeTime,
+  clearOne,
   clearRows,
   draftOf,
   forgetOldDeletions,
@@ -100,7 +101,7 @@ describe("mergeStores", () => {
                   if (act === 7) rnd(3) ? (s.profile = { ...DEFAULT_PROFILE, heightCm: 150 + rnd(9) }) : clearRows(s, clock, rnd(2) ? "water" : "dayLogs");
                   if (act === 9) s.profile = rnd(5) ? { ...(s.profile ?? { ...DEFAULT_PROFILE, placeholderStats: true as const }), units: rnd(2) ? "metric" : "imperial" } : null;
                   if (act === 9 && s.profile && rnd(2)) s.profile = { ...s.profile, ...(rnd(2) ? { age: 15 + rnd(50), safety: say(s.profile), ...(rnd(2) ? { given: ["sex"] } : {}) } : { weightKg: 60 + rnd(9) }) } as Profile;
-                  if (act === 10) s.plan = rnd(4) ? plan(`p${rnd(3)}`, {}, { createdAt: iso(clock) }) : null;
+                  if (act === 10) rnd(4) ? (s.plan = plan(`p${rnd(3)}`, {}, { createdAt: iso(clock) })) : clearOne(s, clock, "plan");
                   if (act === 11 && s.plan) s.plan = plan(s.plan.id, { [rnd(2) ? "a" : "b"]: rnd(3) && clock }, { createdAt: s.plan.createdAt, goalText: `${rnd(3)}`, ...answers(s.plan) });
                   if (act === 12) s.dayLogs[date] = { date, goalsCompleted: ["x", "y"].filter(() => rnd(2)), wearableKcalOverrides: rnd(2) ? { [`k${rnd(2)}`]: rnd(9) } : undefined };
                 });
@@ -353,7 +354,9 @@ describe("mergeStores", () => {
   it.runIf(!SAFETY_OUTLIVES_PLAN)("an answer given for a plan after it was ended elsewhere waits for the next one", () => {
     const say = (s: StoreShape, at: number, over: Answers) => change(s, at, (d) => (d.plan = { ...d.plan, safety: changeAnswers(answersOn(d.plan as { safety?: Answers }), null, over, at) } as unknown as Plan));
     const both = say(change(EMPTY, T0, (s) => (s.plan = plan("p"))), T0, { pregnant: true });
-    const ended = change(both, T0 + DAY, (s) => (s.plan = null));
+    // As the app ends one.
+    const end = (s: StoreShape, at: number) => change(s, at, (d) => clearOne(d, at, "plan"));
+    const ended = end(both, T0 + DAY);
     const phone = say(both, T0 + 2 * DAY, { cardiacFlag: true });
     const between = merged(ended, phone);
     expect(between).toMatchObject({ plan: null, sync: { answers: { cardiacFlag: true } } });
@@ -364,7 +367,19 @@ describe("mergeStores", () => {
       expect(s.sync).not.toHaveProperty("answers");
     }
     // Deleted with a plan that is ended after it.
-    expect(merged(change(next(between), T0 + 4 * DAY, (s) => (s.plan = null)), between).sync).not.toHaveProperty("answers");
+    expect(merged(end(next(between), T0 + 4 * DAY), between).sync).not.toHaveProperty("answers");
+  });
+
+  it("an answer given after everything was deleted by a clock an hour ahead is not from before that", () => {
+    const wiped = change(change(EMPTY, T0, (s) => (s.plan = plan("p"))), T0 + 60 * MIN, (s) => {
+      for (const kind of ["plan", "profile"] as const) clearOne(s, T0 + 60 * MIN, kind);
+    });
+    const at = T0 + 10 * MIN;
+    const phone = change(wiped, at, (s) => (s.plan = plan("q", {}, { createdAt: iso(at), safety: changeAnswers<Answers>(undefined, null, { pregnant: true }, at) })));
+    // A plan was built there before it heard.
+    const all = merged(phone, change(wiped, T0 + 2 * 60 * MIN, (s) => (s.plan = plan("r"))));
+    expect(all.plan!.id).toBe("r");
+    expect(JSON.stringify([all.plan, all.profile])).toContain('"pregnant":true');
   });
 
   it("a profile that was cleared stays cleared, also over a new device's units, until one is given again", () => {

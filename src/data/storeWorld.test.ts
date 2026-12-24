@@ -325,6 +325,10 @@ function inForce(s: StoreShape): Answers | undefined {
   const onPlan = answersOn(s.plan as { safety?: Answers; createdAt?: string } | null);
   return SAFETY_OUTLIVES_PLAN ? joinAnswers(onPlan, (s.profile as { safety?: Answers } | null)?.safety) : onPlan;
 }
+/** With those that wait for the next plan, in Conjure Fitness. */
+const known = (s: StoreShape): Answers | undefined => joinAnswers(inForce(s), s.sync?.answers);
+/** When the answer to a question was given. */
+const givenAt = (s: Answers | undefined, q: (typeof QUESTIONS)[number]): string => s?.times?.[q === "knee" || q === "back" ? `injury:${q}` : q] ?? "";
 
 /** One thing someone did to `what`; `v` is what it is from then on, null for gone. */
 interface Did {
@@ -334,6 +338,9 @@ interface Did {
   dev: Device;
   /** A clear: the entries as that device had them, which go whatever the clocks say. */
   saw?: string[];
+  /** A safety answer: when it was given, as the store has it. Of a plan ended, the
+   *  yes that went with it: one that device had not heard was not taken back. */
+  given?: string;
 }
 
 interface Row {
@@ -481,7 +488,7 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
       } else if (act === "endPlan") {
         note("plan", null);
         // The answers outlive it in Conjure Health, and go with it in Fitness.
-        if (!SAFETY_OUTLIVES_PLAN) for (const q of QUESTIONS) note(`says ${q}`, false);
+        if (!SAFETY_OUTLIVES_PLAN) for (const q of QUESTIONS) note(`deletes ${q}`, null), (did.at(-1)!.given = givenAt(known(s), q));
         else if (plan && inForce(s)) save(repo.saveProfile({ ...profile, safety: inForce(s) } as Profile));
         save(repo.clearPlan());
       } else if (act === "planEdit" && plan) savePlan({ ...plan, endDate: `${v}`, safety: open } as unknown as Plan);
@@ -500,8 +507,10 @@ async function play(row: Row, seed: number, say: (...what: unknown[]) => void = 
         const edited: Answers = q === "knee" || q === "back" ? { ...open, injuries: [...(open?.injuries ?? []).filter((r) => r !== q), ...(now ? [q] : [])] } : { ...open, [q]: now };
         const safety = changeAnswers(inForce(s), open ?? null, edited, dev.time());
         note(`says ${q}`, now);
+        const said = did.at(-1)!;
         if (plan) savePlan({ ...plan, safety } as unknown as Plan);
         else save(repo.saveProfile({ ...profile, safety } as Profile));
+        said.given = givenAt(inForce(storeOf(tab)), q);
       } else if (act === "units") {
         const units = profile.units === "metric" ? "imperial" : "metric";
         note("units", units);
@@ -597,9 +606,17 @@ function judge(s: StoreShape, did: Did[], tolerance: number): void {
     });
   }
   if (of("units").length) check("units", s.profile?.units ?? DEFAULT_PROFILE.units, of("units"), DEFAULT_PROFILE.units);
-  // In Conjure Fitness they are asked for a plan, and are nowhere without one.
-  if (s.plan || SAFETY_OUTLIVES_PLAN) {
-    for (const q of QUESTIONS) if (of(`says ${q}`).length) check(`says ${q}`, says(inForce(s), q), of(`says ${q}`), false);
+  for (const q of QUESTIONS) {
+    const deleted = of(`deletes ${q}`).reduce((last, e) => (e.given! > last ? e.given! : last), "");
+    const said = of(`says ${q}`);
+    const all = said.map((e) => (e.given! > deleted ? e : { ...e, v: false }));
+    if (!all.length) continue;
+    // A device that had not heard of the end may have taken a deleted one along to
+    // the plan that stands.
+    check(`says ${q}`, says(known(s), q), s.plan ? [...said, ...all] : all, false);
+    // However far apart the clocks are: a yes nobody answered after, and nobody deleted.
+    const last = all.reduce((a, b) => (b.given! > a.given! ? b : a));
+    if (last.v && !last.dev.gone && !says(known(s), q)) problems.push(`the yes to ${q} of ${last.given} is lost`);
   }
   if (of("age").length) {
     check("age", s.profile?.age, of("age"), DEFAULT_PROFILE.age);
@@ -611,6 +628,7 @@ function judge(s: StoreShape, did: Did[], tolerance: number): void {
   if (given.length) check("weight on the profile", s.profile?.placeholderStats ? undefined : s.profile?.weightKg, given);
 }
 
+const ENDED: Row["more"] = { plan: 8, endPlan: 6, answer: 24, look: 12, planEdit: 10, offline: 8, log: 0, edit: 0, remove: 0 };
 const ROWS: Record<string, Row> = {
   "devices that go offline, close and come back": { more: {} },
   "failing reads and writes, clocks three minutes apart": { clocks: 3 * MIN, flaky: true, more: {} },
@@ -618,6 +636,9 @@ const ROWS: Record<string, Row> = {
   "two tabs": { devices: 2, flaky: true, hurry: 0.1, more: { tab: 14, close: 8, reload: 8, flaky: 8 } },
   plans: { more: { plan: 6, endPlan: 3, workout: 16, planEdit: 5, log: 5 } },
   "the safety answers, each on its own": { more: { plan: 4, answer: 24, look: 12, planEdit: 16, offline: 8, log: 0, edit: 0, remove: 0 } },
+  "safety answers, and plans ended": { more: ENDED },
+  "safety answers, and plans ended, clocks an hour apart": { clocks: 60 * MIN, more: ENDED },
+  "safety answers, and plans ended, clocks a day apart": { clocks: 24 * 60 * MIN, more: ENDED },
   "the facts of a day": { more: { tick: 20, override: 20, log: 5 } },
   "the agreement withdrawn and given again": { flaky: true, more: { withdraw: 8, agree: 10, clear: 16, flaky: 8 } },
   "units, body numbers and safety answers, on a new device before its files": { joins: true, more: { units: 10, body: 8, age: 8, answer: 8, log: 5 } },
