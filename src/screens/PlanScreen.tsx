@@ -3,7 +3,7 @@ import type { Goals, Plan, Profile, WeightEntry } from "../types";
 import { DEFAULT_GOALS } from "../types";
 import { getRepository } from "../data/repository";
 import { bmi } from "../features/goals";
-import { givenStats, modeTracksFood } from "../features/plan/model";
+import { givenStats, modeTracksFood, targetRuledOut } from "../features/plan/model";
 import { goalsToTargets, targetsToGoals, updatePlan } from "../features/plan/planService";
 import { fmtWeight, weightToDisplay, weightUnit } from "../features/units";
 import { Sparkline } from "../components/Sparkline";
@@ -29,6 +29,7 @@ export function PlanScreen({
   goals,
   onPlanChange,
   onEditPlan,
+  onChangeAnswers,
   onStartPlan,
   nonce = 0,
 }: {
@@ -41,6 +42,8 @@ export function PlanScreen({
   onPlanChange: (plan: Plan | null) => void;
   /** Edit the whole plan — re-opens the wizard questions (goals, dates, stats). */
   onEditPlan: () => void;
+  /** The same, opened at the safety answers. */
+  onChangeAnswers: () => void;
   /** Open the plan wizard — the Plan tab's own entry point when no plan exists. */
   onStartPlan: () => void;
   /** Bumped by the app after any write, so derived views re-read. */
@@ -52,7 +55,14 @@ export function PlanScreen({
   return (
     <div className="plan-screen">
       {!plan && <PlanCtaCard tracksCalories={tracksCalories} onStartPlan={onStartPlan} />}
-      {plan && <PlanHeaderSection plan={plan} onEditPlan={onEditPlan} />}
+      {plan && (
+        <PlanHeaderSection
+          plan={plan}
+          ruledOut={targetRuledOut(plan, profile)}
+          onEditPlan={onEditPlan}
+          onChangeAnswers={onChangeAnswers}
+        />
+      )}
       {ageUnasked && (
         <p className="muted small">
           This plan takes your age as {profile.age}, which the app may have filled in for you. Check it in Edit plan.
@@ -70,7 +80,18 @@ export function PlanScreen({
 }
 
 /** The plan's headline + the "Edit plan" entry point. */
-function PlanHeaderSection({ plan, onEditPlan }: { plan: Plan; onEditPlan: () => void }) {
+function PlanHeaderSection({
+  plan,
+  ruledOut,
+  onEditPlan,
+  onChangeAnswers,
+}: {
+  plan: Plan;
+  /** Their safety answers are why there is no calorie target. */
+  ruledOut: boolean;
+  onEditPlan: () => void;
+  onChangeAnswers: () => void;
+}) {
   const target =
     plan.targets?.dailyCalories != null
       ? `${plan.targets.dailyCalories.toLocaleString()} cal a day`
@@ -93,6 +114,14 @@ function PlanHeaderSection({ plan, onEditPlan }: { plan: Plan; onEditPlan: () =>
       <p className="muted small">
         {[target, plan.endDate ? `until ${plan.endDate}` : null].filter(Boolean).join(" · ")}
       </p>
+      {ruledOut && (
+        <p className="muted small">
+          That is because of your safety answers.{" "}
+          <button type="button" className="link-btn" onClick={onChangeAnswers}>
+            Change my answers
+          </button>
+        </p>
+      )}
     </section>
   );
 }

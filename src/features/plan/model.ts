@@ -97,9 +97,15 @@ export function safetyAnswers(plan: Checked, profile: Profile | null | undefined
  * (the default goals) and a legacy get-fit plan (the stored goals).
  */
 export function planTracksCalories(plan: Checked, profile: Profile | null | undefined): boolean {
-  if (plan?.mode === "logging_only" || (profile && profile.age < 18)) return false;
+  return plan?.mode !== "logging_only" && !targetRuledOut(plan, profile);
+}
+
+/** Whether what the person answered, their age included, rules a target out. A
+ *  `logging_only` plan can be from before they answered otherwise. */
+export function targetRuledOut(plan: Checked, profile: Profile | null | undefined): boolean {
+  if (profile && profile.age < 18) return true;
   const answers = safetyAnswers(plan, profile);
-  return !answers || !requiresLoggingOnly(answers);
+  return !!answers && requiresLoggingOnly(answers);
 }
 
 /** The ages older versions filled in themselves: 30 to start with, 28 for a box

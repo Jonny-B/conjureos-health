@@ -57,7 +57,7 @@ async function show(stored: Plan | null, profile: Profile | null, nonce = 0) {
     root.render(
       <>
         <DiaryScreen {...given} date="2026-12-10" onChangeDate={none} onOpenMeal={none} onOpenPlan={none} onOpenExercise={none} onMutated={none} />
-        <PlanScreen {...given} onPlanChange={none} onEditPlan={none} onStartPlan={none} />
+        <PlanScreen {...given} onPlanChange={none} onEditPlan={none} onChangeAnswers={none} onStartPlan={none} />
       </>,
     ),
   );
@@ -83,6 +83,18 @@ describe("someone the safety check gates", () => {
   });
   it("sees none on a plan that has one, at 15", async () => {
     never(await show(plan, { ...person, age: 15 }));
+  });
+  it("is told on the Plan tab why there is none (merge review 3, S2)", async () => {
+    const why = "No calorie target · until 2026-12-28That is because of your safety answers. Change my answers";
+    const yes = { ...plan.safety!, pregnant: true, answeredAt: "2026-12-02T00:00:00Z" };
+    expect(await show({ ...plan, safety: yes }, person)).toContain(why);
+    // Answered with a plan that is gone, on another device.
+    expect(await show(plan, { ...person, safety: yes })).toContain(why);
+    expect(await show(plan, { ...person, age: 15 })).toContain(why);
+    // One from before they answered otherwise is no reason, and neither is a target.
+    for (const other of [plan, { ...plan, mode: "logging_only" as const, targets: { dailyCalories: null } }]) {
+      expect(await show(other, person)).not.toContain("safety answers");
+    }
   });
 });
 

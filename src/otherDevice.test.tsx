@@ -129,6 +129,24 @@ const planOf = (id: string): Plan => ({
 });
 const profile = { sex: "male", age: 44, heightCm: 180, weightKg: 80, activityLevel: "light", direction: "maintain", units: "metric" } as const;
 
+it("says on the Plan tab why the target is gone, and opens the answer that did it", async () => {
+  changedThere((s) => Object.assign(s, { plan: planOf("p"), profile }));
+  await comeBack();
+  await tap("Plan");
+  expect(host.textContent).not.toContain("safety answers");
+  const answeredAt = new Date().toISOString();
+  changedThere((s) => (s.plan = { ...s.plan!, safety: { ...s.plan!.safety!, cardiacFlag: true, answeredAt, times: { cardiacFlag: answeredAt } } }));
+  await comeBack();
+  expect(host.textContent).toContain("That is because of your safety answers.");
+  await tap("Change my answers");
+  const box = [...document.querySelectorAll("label")].find((l) => l.textContent!.includes("A heart condition"))!;
+  expect(box.querySelector("input")!.checked).toBe(true);
+  // Edit plan itself opens on its first step.
+  await tap("Close");
+  await tap("Edit plan");
+  expect(host.textContent).toContain("What's your goal?");
+});
+
 describe("a plan open in the editor", () => {
   beforeEach(async () => {
     changedThere((s) => Object.assign(s, { plan: planOf("p"), profile }));

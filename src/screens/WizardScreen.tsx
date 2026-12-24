@@ -48,6 +48,8 @@ interface Props {
    * goals, recompute calories). Absent → create mode as before.
    */
   editPlan?: Plan | null;
+  /** Edit mode opens on the safety answers, not on its first step. */
+  atAnswers?: boolean;
   /** Commit an in-place modification (edit mode, non-forking change). */
   onModify?: (
     body: WizardBody,
@@ -86,11 +88,11 @@ const EATER_ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
  * plan or patches the existing one — which is why edit mode needs `onModify`
  * alongside `onComplete`.
  */
-export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, onModify }: Props) {
+export function WizardScreen({ onComplete, onClose, units = "metric", profile, editPlan, atAnswers, onModify }: Props) {
   const editMode = !!editPlan;
   // In edit mode the liability was already acked on the original plan, so skip
   // the disclaimer gate and open on the first real question.
-  const [step, setStep] = useState<Step>(editMode ? "mode" : "disclaimer");
+  const [step, setStep] = useState<Step>(editMode ? (atAnswers ? "safety" : "mode") : "disclaimer");
 
   // Step 1 — free-text goal prefill from the plan being edited.
   const [weeklyExerciseDays, setWeeklyExerciseDays] = useState<number>(editPlan?.weeklyExerciseDays ?? 0);

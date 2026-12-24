@@ -102,6 +102,8 @@ export function App() {
   // The plan currently being edited (edit mode) vs null = create-a-new-plan.
   // Both open the same full-screen WizardScreen.
   const [planEditor, setPlanEditor] = useState<Plan | null>(null);
+  /** Edit plan opens on the safety answers instead of its first step. */
+  const [atAnswers, setAtAnswers] = useState(false);
   const [planBannerDismissed, setPlanBannerDismissed] = useState(false);
   // The meal the Add flow should default to when opened from a meal's "+".
   const [addMeal, setAddMeal] = useState<MealType>("breakfast");
@@ -371,9 +373,16 @@ export function App() {
   const editPlan = useCallback(() => {
     if (!shownPlan) return;
     setSettingsOpen(false);
+    setAtAnswers(false);
     setPlanEditor(shownPlan);
     setPlanWizardOpen(true);
   }, [shownPlan]);
+
+  /** From what the Plan tab says of them: to the plan's safety answers. */
+  const openPlanAnswers = useCallback(() => {
+    editPlan();
+    setAtAnswers(true);
+  }, [editPlan]);
 
   /**
    * Save a withdrawal: clear the stored agreement, and say on the agreement
@@ -427,6 +436,7 @@ export function App() {
             onComplete={onWizardComplete}
             onModify={onModifyPlan}
             editPlan={planEditor}
+            atAnswers={atAnswers}
             onClose={() => {
               setPlanWizardOpen(false);
               setPlanEditor(null);
@@ -536,6 +546,7 @@ export function App() {
             goals={effectiveGoals}
             onPlanChange={setPlan}
             onEditPlan={editPlan}
+            onChangeAnswers={openPlanAnswers}
             onStartPlan={startNewPlan}
           />
         ) : tab === "exercise" ? (
