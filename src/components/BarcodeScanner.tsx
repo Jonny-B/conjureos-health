@@ -48,6 +48,7 @@ export function BarcodeScanner({
     if (!isScanSupported()) return;
     const controller = new AbortController();
     let stream: MediaStream | null = null;
+    const turnOff = () => stream?.getTracks().forEach((t) => t.stop());
 
     /**
      * Turn the live feed into a still, the instant a code is read: grab the
@@ -74,7 +75,7 @@ export function BarcodeScanner({
         /* no still — the pause + stopped stream below still freeze the view */
       }
       video.pause();
-      stream?.getTracks().forEach((t) => t.stop());
+      turnOff();
       trackRef.current = null;
       setHasTorch(false);
     };
@@ -100,7 +101,11 @@ export function BarcodeScanner({
           audio: false,
         });
         const video = videoRef.current;
-        if (!video || controller.signal.aborted) return;
+        if (!video || controller.signal.aborted) {
+          // Allowed after the scanner was closed: nothing else would turn this one off.
+          turnOff();
+          return;
+        }
         video.srcObject = stream;
         await video.play();
         setStatus("scanning");
@@ -125,6 +130,7 @@ export function BarcodeScanner({
           onDetected(code);
         }
       } catch (err) {
+        turnOff();
         if (!controller.signal.aborted) {
           setStatus("error");
           onError?.(err instanceof Error ? err.message : "Camera unavailable");
@@ -134,7 +140,7 @@ export function BarcodeScanner({
 
     return () => {
       controller.abort();
-      stream?.getTracks().forEach((t) => t.stop());
+      turnOff();
       trackRef.current = null;
     };
     // onDetected/onError are stable enough for this one-shot scan session.
