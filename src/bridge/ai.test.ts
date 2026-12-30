@@ -11,6 +11,26 @@ describe("aiErrorMessage", () => {
     expect(aiErrorMessage(new Error("free_tier_daily_cap_reached"))).toMatch(/today/i);
   });
 
+  it("passes on what ConjureOS says to someone in danger, with no advice to try again (ConjureOS bug hunt D11, SW6)", () => {
+    const line =
+      "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+    for (const reason of ["Claude declined this request.", "Claude declined this request (self_harm)."])
+      expect(aiErrorMessage(new Error(`${reason} ${line}`), "Try again in a moment.")).toBe(`The AI declined to answer that. ${line}`);
+    // One declined for something technical carries none, and an older ConjureOS never does.
+    expect(aiErrorMessage(new Error("Claude declined this request (cyber)."))).not.toMatch(/danger|988/);
+  });
+
+  it("shows what ConjureOS says to an account it turned away as it is (ConjureOS bug hunt D11, SW4)", () => {
+    for (const said of [
+      "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.",
+      "ConjureOS is open by invite, and this account does not have one. Write to support@conjureos.com to ask for one.",
+      "Open ConjureOS to read and accept the Terms of Service, then try again.",
+    ])
+      expect(aiErrorMessage(new Error(said))).toBe(said);
+    // An answer nobody turned into words is not one.
+    expect(aiErrorMessage(new Error('AI proxy request failed (403): {"error":"x","message":"Write to support@conjureos.com."}'))).toMatch(/^The AI didn't answer/);
+  });
+
   it("tells a rate-limited user to wait rather than to retry immediately", () => {
     expect(aiErrorMessage(new Error("ai.complete rate limit (per-minute): too many AI calls"))).toMatch(/wait/i);
   });

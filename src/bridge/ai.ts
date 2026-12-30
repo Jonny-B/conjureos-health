@@ -116,6 +116,20 @@ export async function complete(req: CompleteRequest): Promise<string> {
 export const RAN_OUT_MESSAGE = "The AI ran out of room before it could answer. Try again.";
 
 /**
+ * What ConjureOS says to an account it turned away (suspended, no invite, or the
+ * Terms to read): written for the person, so it is shown as it is, with no advice
+ * to try again around it.
+ */
+const ACCOUNT_LINE = /^[^{}]*\b(?:support@conjureos\.com|accept the Terms of Service)\b[^{}]*$/i;
+
+/**
+ * ConjureOS's sentence for someone who may be in danger, which a message the AI
+ * declined carries (an older ConjureOS sends none). It leads: the message may
+ * have been about hurting themselves.
+ */
+const DANGER_LINE = /declined this request.*?(If you are in danger\b.*)/is;
+
+/**
  * Turn a rejected `complete()` into something worth reading.
  *
  * The host rejects with its own reason — "out_of_credits", "rate limit",
@@ -141,6 +155,9 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
   if (m.includes("ran out of room") || (err instanceof Error && err.name === "AIRanOutOfRoomError")) {
     return RAN_OUT_MESSAGE;
   }
+  const danger = DANGER_LINE.exec(raw)?.[1];
+  if (danger) return `The AI declined to answer that. ${danger}`;
+  if (ACCOUNT_LINE.test(raw)) return raw;
   // Anthropic answers an exhausted account with a 400, not a 402, and the
   // proxy forwards its body verbatim: "Your credit balance is too low to
   // access the Anthropic API." That is the platform's balance (or the user's
