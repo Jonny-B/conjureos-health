@@ -122,6 +122,11 @@ export const RAN_OUT_MESSAGE = "The AI ran out of room before it could answer. T
  */
 const ACCOUNT_LINE = /^[^{}]*\b(?:support@conjureos\.com|accept the Terms of Service)\b[^{}]*$/i;
 
+/** Whether the AI declined the message (ConjureOS's `AIRefusalError`). It answers
+ *  the same way every time, so nothing asks it again by itself. */
+export const isRefusal = (err: unknown): boolean =>
+  err instanceof Error && (err.name === "AIRefusalError" || /declined this request/i.test(err.message));
+
 /**
  * ConjureOS's sentence for someone who may be in danger, which a message the AI
  * declined carries (an older ConjureOS sends none). It leads: the message may
@@ -157,6 +162,7 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
   }
   const danger = DANGER_LINE.exec(raw)?.[1];
   if (danger) return `The AI declined to answer that. ${danger}`;
+  if (isRefusal(err)) return "The AI declined to answer that.";
   if (ACCOUNT_LINE.test(raw)) return raw;
   // Anthropic answers an exhausted account with a 400, not a 402, and the
   // proxy forwards its body verbatim: "Your credit balance is too low to

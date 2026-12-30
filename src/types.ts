@@ -242,9 +242,9 @@ export interface Profile {
   /** Current weight in kilograms (the goal calc input; weight history is
    *  tracked separately in WeightEntry). */
   weightKg: number;
-  /** The day that weight was typed (YYYY-MM-DD), so that an older weigh-in does
-   *  not stand over it. Absent on one from before this was kept. */
-  weightTypedOn?: string;
+  /** When that weight was typed (ISO), so that an older weigh-in does not stand
+   *  over it. Absent on one from before this was kept. */
+  weightTypedAt?: string;
   activityLevel: ActivityLevel;
   direction: GoalDirection;
   /** Target weight in kilograms (for lose/gain). */
@@ -337,6 +337,9 @@ export interface WeightEntry {
   /** YYYY-MM-DD. One canonical entry per day (last write wins). */
   date: string;
   weightKg: number;
+  /** When it was saved (ISO), to tell it from a weight given earlier the same
+   *  day. Absent on one from before this was kept. */
+  savedAt?: string;
 }
 
 // ── v2: plans, check-off, exercise ───────────────────────────────────

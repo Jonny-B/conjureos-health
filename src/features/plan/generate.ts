@@ -10,7 +10,7 @@
  */
 
 import type { LiabilityAck, Plan, PlanGoal, PlanTargets } from "../../types";
-import { extractJson, isAiAvailable } from "../../bridge/ai";
+import { aiErrorMessage, extractJson, isAiAvailable, isRefusal } from "../../bridge/ai";
 import { AiNotAgreedError, completeUnderAgreement, isAiNotAgreed } from "../aiGate";
 import { hasAiJournalConsent } from "../aiConsent";
 import { newId } from "../../data/id";
@@ -348,7 +348,8 @@ export async function createPlan(
         return { plan: buildPlan(candidate, input, liability), gen: candidate, usedFallback: false };
       } catch (err) {
         if (isAiNotAgreed(err)) throw err;
-        lastError = err instanceof Error ? err.message : String(err);
+        lastError = aiErrorMessage(err);
+        if (isRefusal(err)) break;
       }
     }
   }

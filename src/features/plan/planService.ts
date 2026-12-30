@@ -18,8 +18,7 @@ import { changeAnswers, joinAnswers } from "../../data/mergeStores";
 import { getRepository } from "../../data/repository";
 import { persist, sayNotSaved } from "../../data/saveFailure";
 import { loggingGoals } from "./display";
-import { kcalFloor, modeTracksFood, planTracksCalories, safetyAnswers } from "./model";
-import { todayISO } from "../diary";
+import { kcalFloor, modeTracksFood, newerThanTyped, planTracksCalories, safetyAnswers } from "./model";
 import { deriveDirection, recommendGoals } from "../goals";
 import { requiresLoggingOnly } from "../safety/intakeGate";
 
@@ -110,7 +109,7 @@ function mergeBodyIntoProfile(base: Profile, b: WizardBody): Profile {
     sex: b.sex ?? base.sex,
     heightCm: b.heightCm ?? base.heightCm,
     weightKg: placeholderStats ? weightNow(base, b) : (b.weightKg ?? base.weightKg),
-    ...(b.weightKg != null ? { weightTypedOn: todayISO() } : {}),
+    ...(b.weightKg != null ? { weightTypedAt: new Date().toISOString() } : {}),
     goalWeightKg,
     age: b.age ?? base.age,
     activityLevel: b.activityLevel ?? base.activityLevel,
@@ -140,8 +139,17 @@ const storedProfile = async (otherwise: Profile | null): Promise<Profile> =>
 /** The profile to save with a new plan. None stored by now means everything was
  *  deleted on another device since the wizard opened: its boxes are all there is. */
 async function profileWith(body: WizardBody, currentProfile: Profile | null): Promise<Profile> {
-  const stored = await (await getRepository()).getProfile().catch(() => currentProfile);
-  return stored || !body.shown ? mergeBodyIntoProfile(stored ?? currentProfile ?? blankProfile(), body) : mergeBodyIntoProfile(blankProfile(), body.shown);
+  const repo = await getRepository();
+  const stored = await repo.getProfile().catch(() => currentProfile);
+  if (!stored && body.shown) return mergeBodyIntoProfile(blankProfile(), body.shown);
+  const base = stored ?? currentProfile ?? blankProfile();
+  const next = mergeBodyIntoProfile(base, body);
+  if (body.weightKg != null || body.weighedKg == null) return next;
+  // The plan was worked out from the last weigh-in, which only counts over the
+  // profile's weight until there is a plan (`atWeightNow`). A weight typed since
+  // on another device stands.
+  const [last] = await repo.listWeights().catch(() => []);
+  return last && newerThanTyped(last, base) ? { ...next, weightKg: body.weighedKg } : next;
 }
 
 /** The answers in force with those the person gave in the wizard. An age that

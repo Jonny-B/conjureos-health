@@ -55,7 +55,8 @@ const WITH_WORKOUT = JSON.stringify({
 const messageOf = (call: number): string =>
   (complete.mock.calls[call]![0] as unknown as { messages: { content: string }[] }).messages[0]!.content;
 
-beforeEach(() => complete.mockReset());
+// Not returned: vitest calls a function a hook returns when the test ends.
+beforeEach(() => void complete.mockReset());
 
 describe("createPlan", () => {
   it("builds the plan from one AI call when it passes validation", async () => {
@@ -178,7 +179,21 @@ describe("createPlan", () => {
     expect(messageOf(1)).not.toContain("healthy range");
   });
 
-  // (Transport-error → fallback with the thrown message is the try/catch path
-  // in createPlan; a mock that throws trips vitest's uncaught-error guard, so
-  // it isn't re-asserted here.)
+  // ConjureOS bug hunt D11, review N1: it was asked twice, and the review said
+  // "Claude declined this request (self_harm)."
+  it("asks once when the AI declines, and passes on only what is said to someone in danger", async () => {
+    const line = "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+    complete.mockRejectedValue(new Error(`Claude declined this request (self_harm). ${line}`));
+    const res = await createPlan(input, liability);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ usedFallback: true, failureReason: `The AI declined to answer that. ${line}` });
+    complete.mockRejectedValue(new Error("Claude declined this request (cyber)."));
+    expect((await createPlan(input, liability)).failureReason).toBe("The AI declined to answer that.");
+  });
+
+  it("tells an account ConjureOS turned away why, in ConjureOS's words", async () => {
+    const said = "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.";
+    complete.mockRejectedValue(new Error(said));
+    expect((await createPlan(input, liability)).failureReason).toBe(said);
+  });
 });

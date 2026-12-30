@@ -167,6 +167,53 @@ describe("the weight now", () => {
   });
   afterEach(() => void vi.useRealTimers());
 
+  it("is the last weigh-in in a new plan, when the weight box was left alone (review M1)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 24, 12));
+    const repo = await getRepository();
+    // 52 kg at 170 cm is too thin to lose weight; the 60 kg of three days ago is not.
+    const old: Profile = { ...losing, weightKg: 52, weightTypedAt: "2026-05-01T12:00:00.000Z" };
+    await repo.saveProfile(old);
+    await repo.upsertWeight({ date: "2026-12-21", weightKg: 60 });
+    const made = { ...plan, createdAt: new Date().toISOString() };
+    const { profile } = await commitNewPlan(made, { ...ctx, currentProfile: old, body: { weighedKg: 60 } });
+    expect(profile).toMatchObject({ weightKg: 60, direction: "lose" });
+    expect(await whyNoTarget()).toBeNull();
+    expect((await effectiveTargets()).tracksCalories).toBe(true);
+    // One typed on another device since is newer than that weigh-in, and stands.
+    await repo.saveProfile({ ...old, weightTypedAt: "2026-12-23T12:00:00.000Z" });
+    expect((await commitNewPlan(made, { ...ctx, currentProfile: old, body: { weighedKg: 60 } })).profile!.weightKg).toBe(52);
+  });
+
+  it("is a weigh-in from the day of the plan, or of the weight typed, when it was saved later (review M2)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const at = (h: number) => vi.setSystemTime(new Date(2026, 11, 24, h));
+    at(9);
+    const repo = await getRepository();
+    await repo.saveProfile(losing);
+    await repo.upsertWeight({ date: "2026-12-24", weightKg: 52 });
+    at(10);
+    const made = { ...plan, createdAt: new Date().toISOString() };
+    const { profile } = await commitNewPlan(made, { ...ctx, currentProfile: losing, body: { weightKg: 58 } });
+    // The one from before it does not count.
+    expect(await whyNoTarget()).toBeNull();
+    at(11);
+    // The same number again, and it is a weigh-in all the same.
+    await repo.upsertWeight({ date: "2026-12-24", weightKg: 52 });
+    expect(await whyNoTarget()).toBe("weight");
+    expect((await effectiveTargets()).tracksCalories).toBe(false);
+    at(12);
+    await modifyPlanInPlace(made, { weightKg: 58 }, { safety }, { ...ctx, currentProfile: profile });
+    expect(await whyNoTarget()).toBeNull();
+    at(13);
+    await repo.upsertWeight({ date: "2026-12-24", weightKg: 52 });
+    expect(await whyNoTarget()).toBe("weight");
+    // One kept by a version that did not say when counts from the next day.
+    const now = await repo.getProfile();
+    expect(atWeightNow(now, made, { date: "2026-12-24", weightKg: 52 })).toBe(now);
+    expect(atWeightNow(now, made, { date: "2026-12-25", weightKg: 52 })).toMatchObject({ weightKg: 52 });
+  });
+
   it("is not one from before it, which the plan's own weight replaced", () => {
     expect(atWeightNow(losing, plan, { date: "2026-03-01", weightKg: 45 })).toBe(losing);
     expect(atWeightNow(losing, null, { date: "2026-03-01", weightKg: 45 })).toMatchObject({ weightKg: 45 });

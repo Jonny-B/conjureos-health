@@ -368,17 +368,18 @@ describe("editing a plan", () => {
   it("opens at a weight typed since the last weigh-in, and dates one typed again (review H1)", async () => {
     const repo = await getRepository();
     await repo.upsertWeight({ date: "2026-12-10", weightKg: 69 });
-    await wizard({ ...person, weightTypedOn: "2026-12-12" }, planOf({}));
+    await wizard({ ...person, weightTypedAt: "2026-12-12T12:00:00.000Z" }, planOf({}));
     expect(field("Weight").value).toBe("75");
-    await wizard({ ...person, weightTypedOn: "2026-12-09" }, planOf({}));
+    await wizard({ ...person, weightTypedAt: "2026-12-09T12:00:00.000Z" }, planOf({}));
     expect(field("Weight").value).toBe("69");
     // Back to the number the profile already had: it was typed today all the same.
-    const out = await wizard({ ...person, weightTypedOn: "2026-12-09" }, planOf({}));
+    const out = await wizard({ ...person, weightTypedAt: "2026-12-09T12:00:00.000Z" }, planOf({}));
     await type("Weight", "75");
     await tap("Continue");
     await tap("Review changes");
     await tap("Save changes");
-    expect(out.profile).toMatchObject({ weightKg: 75, weightTypedOn: todayISO(), direction: "lose" });
+    expect(out.profile).toMatchObject({ weightKg: 75, direction: "lose" });
+    expect(todayISO(new Date(out.profile!.weightTypedAt!))).toBe(todayISO());
   });
 
   it("forgets a goal weight that was emptied (H15)", async () => {

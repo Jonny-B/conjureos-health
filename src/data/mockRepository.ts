@@ -852,9 +852,10 @@ export class MockRepository implements Repository {
 
   async upsertWeight(entry: WeightEntry): Promise<void> {
     await this.mutate((s) => {
+      const savedAt = new Date().toISOString();
       const existing = editable(s.weights, (w) => w.date === entry.date);
-      if (existing) existing.weightKg = entry.weightKg;
-      else s.weights.push(entry);
+      if (existing) Object.assign(existing, { weightKg: entry.weightKg, savedAt });
+      else s.weights.push({ ...entry, savedAt });
     });
   }
 

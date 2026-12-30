@@ -571,10 +571,12 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             <>
               {preview.usedFallback && (
                 <div className="notice notice-soft">
-                  <span>We used a safe starter plan for now — tweak it or regenerate any time.</span>
-                  {preview.failureReason && (
-                    <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
-                  )}
+                  <div>
+                    We used a safe starter plan for now — tweak it or regenerate any time.
+                    {preview.failureReason && (
+                      <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
+                    )}
+                  </div>
                 </div>
               )}
               <p className="plan-summary">{preview.gen.summary}</p>
