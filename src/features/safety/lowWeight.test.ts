@@ -220,6 +220,15 @@ describe("the weight now", () => {
     expect(atWeightNow(losing, plan, undefined)).toBe(losing);
     expect(atWeightNow(null, plan, { date: "2026-12-20", weightKg: 45 })).toBeNull();
   });
+
+  it("is the one an older version worked the plan out from, though it kept the profile's old weight", () => {
+    // 1.47.1: 52 kg on the profile, 60 kg weighed, a plan down to 56. The stored 52 would mean gaining.
+    const kept: Profile = { ...losing, weightKg: 52, goalWeightKg: 56, heightCm: 170, direction: "lose" };
+    const weighed = { date: "2026-03-01", weightKg: 60 };
+    expect(noTargetBecause(plan, kept)).toBe("weight");
+    expect(atWeightNow(kept, plan, weighed)).toMatchObject({ weightKg: 60 });
+    expect(noTargetBecause(plan, atWeightNow(kept, plan, weighed))).toBeNull();
+  });
 });
 
 describe("a target typed by hand", () => {

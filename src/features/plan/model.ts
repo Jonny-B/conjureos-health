@@ -9,6 +9,7 @@
 import type { Plan, PlanGoal, PlanMode, Profile, SafetyIntake, Sex, WeightEntry } from "../../types";
 import { answersOn, joinAnswers } from "../../data/mergeStores";
 import { todayISO } from "../diary";
+import { deriveDirection } from "../goals";
 import { requiresLoggingOnly, rulesOutWeightLoss } from "../safety/intakeGate";
 
 /** Everything the wizard gathers before generating a plan. */
@@ -133,12 +134,17 @@ export function newerThanTyped(weighIn: WeightEntry, profile: Profile | null | u
   return !profile?.weightTypedAt || weighedAfter(weighIn, profile.weightTypedAt);
 }
 
+/** Whether the stored weight is the one the plan was worked out from: its direction
+ *  follows from it. A version before 1.48.0 worked a plan out from the weigh-in and
+ *  kept the weight the profile had. */
+const madeWithItsWeight = (p: Profile): boolean => deriveDirection(p.weightKg, p.goalWeightKg) === p.direction;
+
 /** The profile at the person's weight by now: the newest weigh-in, unless a weight
  *  typed since stands, or the plan is newer, whose weight was typed or weighed
  *  when it was made. */
 export function atWeightNow(profile: Profile | null, plan: Checked, weighIn: WeightEntry | undefined): Profile | null {
   if (!profile || !weighIn || !newerThanTyped(weighIn, profile)) return profile;
-  if (plan && !weighedAfter(weighIn, plan.createdAt)) return profile;
+  if (plan && !weighedAfter(weighIn, plan.createdAt) && madeWithItsWeight(profile)) return profile;
   return { ...profile, weightKg: weighIn.weightKg };
 }
 
