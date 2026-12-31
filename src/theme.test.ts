@@ -116,6 +116,23 @@ describe("Conjure Health's inherited appearance", () => {
     expect(hostAppearance()).toEqual({ theme: "xms", flavor: "light", inConjureOS: true });
   });
 
+  it("changes live in the phone app too, which shows it with no parent", () => {
+    // ConjureOS bug hunt d14: the message above can never be the shell's there,
+    // so an open app kept the old light or dark.
+    const e = makeEnv({ embedded: false });
+    e.inject("hal", "light");
+    let tell: (look: unknown) => void = () => undefined;
+    (e.win as unknown as { __conjureos: Record<string, unknown> }).__conjureos.onAppearanceChange = (cb: typeof tell) => void (tell = cb);
+    initAppearance(e.win);
+
+    tell({ theme: "xms", flavor: "dark" });
+    expect(e.attrs).toEqual({ "data-theme": "xms", "data-flavor": "dark" });
+    expect(hostAppearance()).toEqual({ theme: "xms", flavor: "dark", inConjureOS: true });
+
+    e.fromElsewhere("cnd", "light");
+    expect(e.attrs).toEqual({ "data-theme": "xms", "data-flavor": "dark" });
+  });
+
   it("drops the flavor attribute again when the shell clears its override", () => {
     // "Follow the browser" has to be reachable, not just the initial state —
     // a user picking System in ConjureOS after picking Light needs the

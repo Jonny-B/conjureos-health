@@ -89,15 +89,24 @@ function apply(win: Window & typeof globalThis): void {
  * which hand it a fake rather than pulling jsdom in for one file.
  */
 export function initAppearance(win: Window & typeof globalThis = window): void {
+  type Look = { theme?: unknown; flavor?: unknown };
+  const wear = (look: Look): void => {
+    host.inConjureOS = true;
+    host.theme = asTheme(look.theme);
+    host.flavor = asFlavor(look.flavor);
+    apply(win);
+  };
   try {
-    const injected = (win as unknown as {
-      __conjureos?: { appearance?: { theme?: unknown; flavor?: unknown } };
-    }).__conjureos?.appearance;
-    if (injected) {
-      host.inConjureOS = true;
-      host.theme = asTheme(injected.theme);
-      host.flavor = asFlavor(injected.flavor);
-    }
+    const shell = (win as unknown as {
+      __conjureos?: { appearance?: Look; onAppearanceChange?: (cb: (look: Look | null) => void) => unknown };
+    }).__conjureos;
+    if (shell?.appearance) wear(shell.appearance);
+    // The phone app shows this one with no parent, so the message below can
+    // never be the shell's there. This call works in both (ConjureOS bug hunt
+    // d14: an open app kept the old light or dark).
+    shell?.onAppearanceChange?.((look) => {
+      if (look) wear(look);
+    });
   } catch {
     /* no host bridge: standalone, and there is nothing to record */
   }
@@ -113,10 +122,7 @@ export function initAppearance(win: Window & typeof globalThis = window): void {
     const embedded = win.parent && win.parent !== win;
     if (!embedded) return;
     if (ev.source !== win.parent) return;
-    host.inConjureOS = true;
-    host.theme = asTheme(data.theme);
-    host.flavor = asFlavor(data.flavor);
-    apply(win);
+    wear(data);
   });
 
   // Announce ourselves so the shell answers with its current appearance even
