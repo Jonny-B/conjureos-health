@@ -83,6 +83,7 @@
 
 import { healthConsentGeneration, healthConsentOnFile } from "../features/healthConsent";
 import { isAiNotAgreed, takeAiTicket, ticketHolds } from "../features/aiGate";
+import { withHelp } from "../features/safety/dangerLine";
 import type { FoodItem, Macros, MealType, Profile, WorkoutSession } from "../types";
 import { MEAL_LABELS, MEAL_TYPES } from "../types";
 import { getRepository, type Repository } from "../data/repository";
@@ -388,8 +389,12 @@ async function estimateFoods(text: string, label: string, retryHint = ""): Promi
     // was sent, or the answer was thrown away (features/aiGate.ts).
     // The hint stays: logFood can still log the food with the caller's own
     // numbers, which needs no AI.
-    if (isAiNotAgreed(err)) throw new Error(`${NEEDS_AI_CONSENT}${retryHint}`);
-    throw new Error(`Couldn't estimate ${label}. ${estimateFailure(err)}${retryHint}`);
+    if (isAiNotAgreed(err)) throw new Error(withHelp(`${NEEDS_AI_CONSENT}${retryHint}`, text));
+    const why = estimateFailure(err);
+    const failed = `Couldn't estimate ${label}.`;
+    // Who to call comes before anything else (features/safety/dangerLine.ts).
+    if (/^If you are in danger\b/.test(why)) throw new Error(`${why} ${failed}${retryHint}`);
+    throw new Error(withHelp(`${failed} ${why}${retryHint}`, text));
   }
   if (items.length === 0) {
     throw new Error(`Couldn't estimate the calories in ${label}.${retryHint}`);

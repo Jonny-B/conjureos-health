@@ -41,6 +41,7 @@ import { PackageCapture, type PackageResult } from "../components/PackageCapture
 import { useAiAgreement } from "../components/useAiAgreement";
 import { AI_AGREEMENT_NOT_SAVED, onAiConsentWithdrawn } from "../features/aiConsent";
 import { isAiNotAgreed } from "../features/aiGate";
+import { withHelp } from "../features/safety/dangerLine";
 import { EditableNutritionPreview } from "../components/EditableNutritionPreview";
 import {
   CUSTOM_SERVING_UNITS,
@@ -764,7 +765,7 @@ function AiMode({
         ai.lost();
         return;
       }
-      setError(aiErrorMessage(err, "The estimator didn’t answer. Try again."));
+      setError(withHelp(aiErrorMessage(err, "The estimator didn’t answer. Try again."), input.text ?? ""));
     } finally {
       if (runIdRef.current === myRunId) setBusy(false);
     }
@@ -822,7 +823,7 @@ function AiMode({
       <div className="mode-body">
         {ai.agreed === false && (
           <div className="ai-off">
-            <p>Adding food from a description or a photo uses the AI, and needs your agreement first.</p>
+            <p>{withHelp("Adding food from a description or a photo uses the AI, and needs your agreement first.", text)}</p>
             <button className="btn primary block" onClick={() => ai.withAgreement()}>
               Review and agree
             </button>
@@ -889,7 +890,7 @@ function AiMode({
 
       {unreadable && (
         <div className="notice notice-error">
-          <div>The estimator didn’t send back an answer this time.</div>
+          <div>{withHelp("The estimator didn’t send back an answer this time.", lastInput?.text ?? "")}</div>
           <div className="muted small">
             Nothing wrong with what you wrote — this is on our side. It usually works on a
             second try.

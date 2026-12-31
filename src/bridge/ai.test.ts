@@ -15,7 +15,7 @@ describe("aiErrorMessage", () => {
     const line =
       "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
     for (const reason of ["Claude declined this request.", "Claude declined this request (self_harm)."])
-      expect(aiErrorMessage(new Error(`${reason} ${line}`), "Try again in a moment.")).toBe(`The AI declined to answer that. ${line}`);
+      expect(aiErrorMessage(new Error(`${reason} ${line}`), "Try again in a moment.")).toBe(line);
     // One declined for something technical carries none, and an older ConjureOS never does.
     expect(aiErrorMessage(new Error("Claude declined this request (cyber)."))).not.toMatch(/danger|988/);
   });

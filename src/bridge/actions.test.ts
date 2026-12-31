@@ -379,6 +379,22 @@ describe("logFood", () => {
     expect(db.diary).toEqual([]);
   });
 
+  it("says who to call before anything else to someone who may be in danger (ConjureOS live check, review 4 and 6)", async () => {
+    const line =
+      "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+    const said = async (name: string, why: string) => {
+      parseMeal.mockRejectedValueOnce(new Error(why));
+      return call("logFood", { name }).then(() => "", (e: Error) => e.message);
+    };
+    // The AI declined it, whatever it says.
+    expect(await said("some words", `Claude declined this request (self_harm). ${line}`)).toBe(
+      `${line} Couldn't estimate "some words". Or pass calories to log it with your own numbers.`,
+    );
+    // The AI could not be asked, and the words say it.
+    expect(await said("I'm not safe at home", "failed to fetch")).toMatch(/^If you are in danger .* someone you trust\. Couldn't estimate /);
+    expect(await said("a burrito", "failed to fetch")).toMatch(/^Couldn't estimate "a burrito"\. /);
+  });
+
   it("fails instead of logging 0 when the estimate comes back empty", async () => {
     parseMeal.mockResolvedValueOnce([]);
     await expect(call("logFood", { name: "zxqv" })).rejects.toThrow(/Couldn't estimate.*pass calories/);

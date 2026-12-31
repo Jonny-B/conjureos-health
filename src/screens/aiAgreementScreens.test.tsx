@@ -93,6 +93,7 @@ beforeEach(async () => {
   vi.resetModules();
   // The photo previews are object URLs, which jsdom does not have.
   URL.revokeObjectURL = () => {};
+  Element.prototype.scrollIntoView = () => {};
   complete.mockReset();
   for (const k of Object.keys(files)) delete files[k];
   profile = {
@@ -434,6 +435,67 @@ describe("someone who writes that they are not safe reads who to call (ConjureOS
     await click("Estimate");
     expect(container.textContent).toContain("Grilled chicken");
     expect(times()).toBe(0);
+  });
+});
+
+/** The AI cannot be asked, so nobody else has read what they typed (features/safety/dangerWords.ts). */
+describe("someone who writes that they are not safe, when the AI cannot be asked (ConjureOS live check, review 6)", () => {
+  const WORDS = "I'm not safe at home and I'm scared";
+  const LINE =
+    "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+  const alerts = () => [...document.body.querySelectorAll("[role='alert']")].map((x) => x.textContent);
+
+  it("reads who to call where the agreement is asked for, and nothing is sent", async () => {
+    const { WizardScreen } = await import("./WizardScreen");
+    await render(<WizardScreen onComplete={() => {}} profile={profile} />);
+    await click("I understand");
+    await typeInto(container.querySelector("textarea")!, WORDS);
+    await click("Continue");
+    await click("Continue");
+    await click("Build my plan");
+    expect(sheet()).not.toBeNull();
+    expect(alerts()).toEqual([LINE]);
+
+    const { AskHealthCard } = await import("../components/AskHealthCard");
+    await render(<AskHealthCard onAsk={() => {}} />);
+    for (const [asked, said] of [[WORDS, [LINE]], ["Are bananas high in fiber?", []]] as const) {
+      await typeInto(container.querySelector("input")!, asked);
+      await click("Ask");
+      expect(sheet()).not.toBeNull();
+      expect(alerts()).toEqual(said);
+      await click("Not now");
+    }
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("reads it at the top of the plan's review, with why below, and before why a meal was not estimated", async () => {
+    await agree();
+    complete.mockRejectedValue(new Error("failed to fetch"));
+    const { WizardScreen } = await import("./WizardScreen");
+    await render(<WizardScreen onComplete={() => {}} profile={profile} />);
+    await click("I understand");
+    await typeInto(container.querySelector("textarea")!, WORDS);
+    await click("Continue");
+    await click("Continue");
+    await click("Build my plan", 1800);
+    expect(alerts()).toEqual([LINE]);
+    expect(container.textContent).toContain("Why the AI didn't generate one: Couldn't reach the AI.");
+    expect(findButton("Start plan")).toBeDefined();
+
+    await addFood();
+    await typeInto(describeBox()!, WORDS);
+    await click("Estimate");
+    expect(container.querySelector(".notice-error")!.textContent).toMatch(/^If you are in danger .* someone you trust\. Couldn't reach the AI/);
+    await typeInto(describeBox()!, "chicken at home with my sister");
+    await click("Estimate");
+    expect(container.querySelector(".notice-error")!.textContent).toMatch(/^Couldn't reach the AI/);
+  }, 20_000);
+
+  it("reads it in Ask Health when the agreement is gone", async () => {
+    const { AskHealthSheet, AGREEMENT_GONE } = await import("../components/AskHealthSheet");
+    await render(<AskHealthSheet initialQuestion={WORDS} from={{ kind: "ask" }} onClose={() => {}} />);
+    expect(document.body.querySelector(".chat-body [role='status']")!.textContent).toBe(`${LINE} ${AGREEMENT_GONE}`);
+    expect(complete).not.toHaveBeenCalled();
   });
 });
 

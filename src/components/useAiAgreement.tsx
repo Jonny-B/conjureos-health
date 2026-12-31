@@ -15,6 +15,9 @@
  * `agreed` is null while the first read is out, then follows the agreement:
  * false the moment it is withdrawn in this session, true once the person
  * agrees here. A screen whose feature is off without it reads this.
+ *
+ * `typed` is what the person wrote that waits for the agreement: the sheet has
+ * who to call when it says that they are in danger (features/safety/dangerWords.ts).
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -25,6 +28,8 @@ import {
   recordAiJournalConsent,
 } from "../features/aiConsent";
 import { AiConsentSheet, type AiConsentPurpose } from "./AiConsentSheet";
+import { DANGER_LINE } from "../features/safety/dangerLine";
+import { saysInDanger } from "../features/safety/dangerWords";
 
 export interface AiAgreement {
   /** Null until read; then whether the agreement is in force. */
@@ -39,7 +44,7 @@ export interface AiAgreement {
   notSaved: boolean;
 }
 
-export function useAiAgreement(purpose: AiConsentPurpose): AiAgreement {
+export function useAiAgreement(purpose: AiConsentPurpose, typed = ""): AiAgreement {
   const [agreed, setAgreed] = useState<boolean | null>(null);
   // Set while the sheet is up: what to run once the person agrees.
   const [asking, setAsking] = useState<{ send?: () => void } | null>(null);
@@ -84,6 +89,7 @@ export function useAiAgreement(purpose: AiConsentPurpose): AiAgreement {
     <AiConsentSheet
       purpose={purpose}
       sends={asking.send !== undefined}
+      notice={saysInDanger(typed) ? DANGER_LINE : undefined}
       onCancel={() => setAsking(null)}
       onAccept={async (includeNotes) => {
         // Saved BEFORE anything is sent: an agreement that survives only in

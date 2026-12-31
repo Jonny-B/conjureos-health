@@ -24,6 +24,7 @@ import { useAiAgreement } from "../components/useAiAgreement";
 import { reportSaveFailure } from "../data/saveFailure";
 import { AI_AGREEMENT_NOT_SAVED } from "../features/aiConsent";
 import { isAiNotAgreed } from "../features/aiGate";
+import { withHelp } from "../features/safety/dangerLine";
 import { MIN_WEIGHT_KG } from "../features/units";
 
 type Step = "disclaimer" | "mode" | "safety" | "inputs" | "review";
@@ -165,7 +166,7 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // Building a plan sends the answers to the AI, so it needs the AI agreement,
   // asked for in place on "Build my plan" (owner decision 2026-10-29,
   // ConjureOS #1163). A plan that lands after a withdrawal is not kept.
-  const ai = useAiAgreement("plan");
+  const ai = useAiAgreement("plan", goalText);
   const [notBuilt, setNotBuilt] = useState(false);
 
   // No plan is built while the age is blank (`inputsValid`).
@@ -185,7 +186,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   const aim = { direction, heightCm, weightKg, goalWeightKg: (goalWeightKg ?? 0) < MIN_WEIGHT_KG ? undefined : goalWeightKg };
   const lowWeight = !gatedByAnswers && rulesOutWeightLoss(aim);
   // Who to call, for someone whose goal said they may be in danger: read before the plan.
-  const inDanger = /If you are in danger\b.*/s.exec(preview?.failureReason ?? "")?.[0];
+  const inDanger = /^If you are in danger\b[^.]*\./.exec(preview?.failureReason ?? "")?.[0];
+  const whyNoPlan = preview?.failureReason?.slice(inDanger?.length ?? 0).trim();
   const gated = gatedByAnswers || lowWeight;
   const effectiveMode = resolveSafeMode(mode, intake, aim);
   const tracksFood = modeTracksFood(effectiveMode);
@@ -505,8 +507,10 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
 
           {notBuilt && (
             <p className="notice notice-error">
-              Your plan was not built. Your AI agreement was withdrawn, and nothing of the plan was
-              kept.
+              {withHelp(
+                "Your plan was not built. Your AI agreement was withdrawn, and nothing of the plan was kept.",
+                goalText,
+              )}
             </p>
           )}
           {ai.notSaved && <p className="notice notice-error">{AI_AGREEMENT_NOT_SAVED}</p>}
@@ -580,8 +584,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
                 <div className="notice notice-soft">
                   <div>
                     We used a safe starter plan for now — tweak it or regenerate any time.
-                    {preview.failureReason && !inDanger && (
-                      <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
+                    {whyNoPlan && (
+                      <div className="muted small">Why the AI didn't generate one: {whyNoPlan}</div>
                     )}
                   </div>
                 </div>

@@ -24,7 +24,7 @@ import { validatePlan } from "./validate";
 import { fallbackPlan } from "./fallbackTemplates";
 import { toIntInRange } from "../num";
 import { shorten } from "../shorten";
-import { DANGER_LINE, IN_DANGER, throwIfInDanger } from "../safety/dangerLine";
+import { DANGER_LINE, IN_DANGER, throwIfInDanger, withHelp } from "../safety/dangerLine";
 
 /**
  * Kept deliberately small: a plan is a summary, an optional calorie number and
@@ -205,8 +205,8 @@ async function generateCore(input: PlanInput, priorReasons?: string[]): Promise<
     maxTokens: 4000,
     tier: "capable",
   });
-  throwIfInDanger(raw);
   const res = parseCore(raw);
+  throwIfInDanger(raw, res.plan !== null);
   if (!res.plan && import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.warn(`[plan-gen] core parse failed (${res.kind}):\n${raw}`);
@@ -320,6 +320,7 @@ export async function createPlan(
 
   let lastReasons: string[] = [];
   let lastError: string | undefined;
+  let inDanger = false;
 
   // The calorie + safety phases are near-instant, so without a small dwell the
   // spinner would only ever visibly show "Building your plan". These pauses
@@ -352,6 +353,7 @@ export async function createPlan(
       } catch (err) {
         if (isAiNotAgreed(err)) throw err;
         lastError = aiErrorMessage(err);
+        inDanger = lastError.startsWith("If you are in danger");
         if (isRefusal(err)) break;
       }
     }
@@ -360,6 +362,7 @@ export async function createPlan(
   onStage?.("checking");
   await sleep(500);
   const gen = withTarget(fallbackPlan(input.mode));
-  const failureReason = lastError ?? (lastReasons.length ? lastReasons.join("; ") : "unknown");
-  return { plan: buildPlan(gen, input, liability), gen, usedFallback: true, failureReason };
+  const failureReason = withHelp(lastError ?? (lastReasons.length ? lastReasons.join("; ") : "unknown"), input.goalText);
+  // What someone in danger wrote is not the goal of the plan they are left with.
+  return { plan: buildPlan(gen, inDanger ? { ...input, goalText: "" } : input, liability), gen, usedFallback: true, failureReason };
 }

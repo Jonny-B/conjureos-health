@@ -23,6 +23,7 @@ import { askAndAppend, loadAskHistory, saveAskHistory, type AskChatItem, type As
 import { aiConsentGeneration, onAiConsentWithdrawn } from "../features/aiConsent";
 import { healthConsentGeneration } from "../features/healthConsent";
 import { useScrollLock } from "../hooks/useScrollLock";
+import { withHelp } from "../features/safety/dangerLine";
 import { CloseIcon } from "./icons";
 import { useDialog } from "../hooks/useDialog";
 
@@ -51,22 +52,25 @@ export function AskHealthSheet({
   // asked (and billed) twice.
   const sentRef = useRef(false);
   const busyRef = useRef(false);
+  /** The question on its way. */
+  const askedRef = useRef("");
   // The agreement went while the sheet was open: nothing held, nothing sent.
-  const [gone, setGone] = useState(false);
+  const [gone, setGone] = useState("");
   const goneRef = useRef(false);
 
-  const letGo = () => {
+  const letGo = (question = "") => {
     goneRef.current = true;
-    setGone(true);
+    setGone((said) => said || withHelp(AGREEMENT_GONE, question));
     setItems([]);
     setDraft("");
   };
 
-  useEffect(() => onAiConsentWithdrawn(letGo), []);
+  useEffect(() => onAiConsentWithdrawn(() => letGo(askedRef.current)), []);
 
   const send = async (question: string, base: AskChatItem[]) => {
     if (busyRef.current || goneRef.current) return;
     busyRef.current = true;
+    askedRef.current = question;
     setBusy(true);
     const asked = aiConsentGeneration();
     // The agreement to keep health data this question was asked under: an
@@ -76,12 +80,13 @@ export function AskHealthSheet({
       if (asked === aiConsentGeneration()) setItems(shown);
     });
     busyRef.current = false;
+    askedRef.current = "";
     setBusy(false);
     // Nothing to keep: no agreement in force, or it was withdrawn while the
     // question was out. This runs with the sheet closed as well, so the
     // answer is not saved where a later conversation would find it.
     if (withReply === null || asked !== aiConsentGeneration()) {
-      letGo();
+      letGo(question);
       return;
     }
     setItems(withReply);
@@ -140,7 +145,7 @@ export function AskHealthSheet({
           {items === null && !gone && <div className="muted small">Loading…</div>}
           {gone && (
             <div className="muted small chat-empty" role="status">
-              {AGREEMENT_GONE}
+              {gone}
             </div>
           )}
           {empty && (
@@ -169,13 +174,13 @@ export function AskHealthSheet({
             aria-label="Ask a follow-up"
             placeholder="Ask a follow-up…"
             value={draft}
-            disabled={gone}
+            disabled={gone !== ""}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") submit();
             }}
           />
-          <button className="btn primary chat-send" disabled={busy || gone || !draft.trim()} onClick={submit}>
+          <button className="btn primary chat-send" disabled={busy || gone !== "" || !draft.trim()} onClick={submit}>
             Send
           </button>
         </div>

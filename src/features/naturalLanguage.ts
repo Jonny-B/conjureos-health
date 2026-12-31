@@ -85,9 +85,10 @@ export async function parseMeal(input: {
     maxTokens: MEAL_MAX_TOKENS,
     tier: "capable",
   });
-  throwIfInDanger(raw);
+  const items = parseItems(raw);
+  throwIfInDanger(raw, items.length > 0);
 
-  return parseItems(raw);
+  return items;
 }
 
 /**
@@ -127,7 +128,7 @@ export async function parseMealWithGroup(input: {
     maxTokens: MEAL_MAX_TOKENS,
     tier: "capable",
   });
-  throwIfInDanger(raw);
+  throwIfInDanger(raw, parseItems(raw).length > 0);
 
   // A non-string or blank body means the call came back without an answer at
   // all — an upstream error, a refusal, an exhausted quota. That is not the

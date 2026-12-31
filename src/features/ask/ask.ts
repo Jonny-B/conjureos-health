@@ -23,7 +23,7 @@ import type { AiJournalConsent } from "../../types";
 import { ASK_CHAT_PATH } from "./conversationFile";
 import { todayISO } from "../diary";
 import { fmtWeight } from "../units";
-import { DANGER_LINE, IN_DANGER, helpFirst } from "../safety/dangerLine";
+import { DANGER_LINE, IN_DANGER, helpFirst, withHelp } from "../safety/dangerLine";
 
 /** One turn of the conversation, as stored and as sent. */
 export interface AskChatItem {
@@ -367,7 +367,7 @@ export async function askHealth(
   const ticket = await takeAiTicket();
   if (!ticket) return null;
   if (!isAiAvailable()) {
-    return "I need the ConjureOS AI service to answer, and I can't reach it from here. Open Conjure Health inside ConjureOS and try again.";
+    return withHelp("I need the ConjureOS AI service to answer, and I can't reach it from here. Open Conjure Health inside ConjureOS and try again.", q);
   }
 
   // A "Find patterns" run carries its own range in its opening question, and
@@ -408,7 +408,7 @@ export async function askHealth(
       },
       ticket,
     );
-    return helpFirst(reply.trim()) || "I couldn't come up with an answer to that one. Try asking it a different way?";
+    return helpFirst(reply.trim()) || withHelp("I couldn't come up with an answer to that one. Try asking it a different way?", q);
   } catch (err) {
     // Withdrawn after the check above, or while the question was out, here or
     // on another device: the answer is thrown away, failure sentence
@@ -416,7 +416,7 @@ export async function askHealth(
     // after a withdrawal and a new agreement, which starts a fresh
     // conversation (features/aiGate.ts).
     if (isAiNotAgreed(err)) return null;
-    return aiErrorMessage(err, "Something went wrong reaching the AI service. Try again in a moment.");
+    return withHelp(aiErrorMessage(err, "Something went wrong reaching the AI service. Try again in a moment."), q);
   }
 }
 

@@ -186,7 +186,7 @@ describe("createPlan", () => {
     complete.mockRejectedValue(new Error(`Claude declined this request (self_harm). ${line}`));
     const res = await createPlan(input, liability);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(res).toMatchObject({ usedFallback: true, failureReason: `The AI declined to answer that. ${line}` });
+    expect(res).toMatchObject({ usedFallback: true, failureReason: line });
     complete.mockRejectedValue(new Error("Claude declined this request (cyber)."));
     expect((await createPlan(input, liability)).failureReason).toBe("The AI declined to answer that.");
   });

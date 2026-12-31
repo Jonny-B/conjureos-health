@@ -73,7 +73,7 @@ export function AiConsentSheet({
   onCancel: () => void;
   /** Tapping outside the sheet. Defaults to `onCancel`; Chat's does not answer. */
   onDismiss?: () => void;
-  /** A line under the body, said as an alert (the agreement could not be saved). */
+  /** A line under the body, said as an alert (the agreement could not be saved, or who to call). */
   notice?: string;
 }) {
   const [includeNotes, setIncludeNotes] = useState(false);

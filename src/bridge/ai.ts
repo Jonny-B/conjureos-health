@@ -129,8 +129,8 @@ export const isRefusal = (err: unknown): boolean =>
 
 /**
  * ConjureOS's sentence for someone who may be in danger, which a message the AI
- * declined carries (an older ConjureOS sends none). It leads: the message may
- * have been about hurting themselves.
+ * declined carries (an older ConjureOS sends none). It is all that is said: the
+ * message may have been about hurting themselves.
  */
 const DANGER_LINE = /declined this request.*?(If you are in danger\b.*)/is;
 
@@ -163,7 +163,7 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
   // An answer that was this line and no more (features/safety/dangerLine.ts).
   if (/^If you are in danger\b/.test(raw)) return raw;
   const danger = DANGER_LINE.exec(raw)?.[1];
-  if (danger) return `The AI declined to answer that. ${danger}`;
+  if (danger) return danger;
   if (isRefusal(err)) return "The AI declined to answer that.";
   if (ACCOUNT_LINE.test(raw)) return raw;
   // Anthropic answers an exhausted account with a 400, not a 402, and the

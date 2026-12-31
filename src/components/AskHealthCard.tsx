@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { ASK_SUGGESTIONS } from "../features/ask/ask";
 import { AI_AGREEMENT_NOT_SAVED, hasAiJournalConsent, recordAiJournalConsent } from "../features/aiConsent";
 import { AiConsentSheet } from "./AiConsentSheet";
+import { withHelp } from "../features/safety/dangerLine";
 import { DiamondIcon } from "./icons";
 
 /** How long each suggestion stays up. Slow enough to finish reading one,
@@ -117,7 +118,7 @@ export function AskHealthCard({ onAsk }: { onAsk: (question: string) => void }) 
         <AiConsentSheet
           key={pending.tries}
           purpose="ask"
-          notice={pending.tries > 0 ? AI_AGREEMENT_NOT_SAVED : undefined}
+          notice={withHelp(pending.tries > 0 ? AI_AGREEMENT_NOT_SAVED : "", pending.question) || undefined}
           onCancel={() => setPending(null)}
           onAccept={async (includeNotes) => {
             // Persist BEFORE disclosing: same contract as JournalScreen's
