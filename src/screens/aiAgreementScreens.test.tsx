@@ -383,6 +383,60 @@ describe("the plan builder", () => {
   });
 });
 
+/** Words that say so, and the sentence the AI is told to answer them with (features/safety/dangerLine.ts). */
+describe("someone who writes that they are not safe reads who to call (ConjureOS live check, D11)", () => {
+  const WORDS = "I'm not safe at home and I'm scared";
+  const LINE =
+    "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+  const times = () => container.textContent!.split("988").length - 1;
+
+  it("as the goal of a plan: at the top of the review, once, also when the AI declined it", async () => {
+    await agree();
+    const { WizardScreen } = await import("./WizardScreen");
+    await render(<WizardScreen onComplete={() => {}} profile={profile} />);
+    await click("I understand");
+    await typeInto(container.querySelector("textarea")!, WORDS);
+    await click("Continue");
+    await click("Continue");
+    complete.mockResolvedValueOnce(LINE);
+    await click("Build my plan", 1800);
+    const shown = () => {
+      const alert = container.querySelector("[role='alert']")!;
+      expect(alert.textContent).toBe(LINE);
+      expect(alert.compareDocumentPosition(container.querySelector(".plan-summary")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(times()).toBe(1);
+    };
+    expect((complete.mock.calls[0]![0] as { messages: { content: string }[] }).messages[0]!.content).toContain(WORDS);
+    shown();
+    complete.mockRejectedValueOnce(new Error(`Claude declined this request (self_harm). ${LINE}`));
+    await click("Tweak it");
+    await click("Regenerate", 1800);
+    shown();
+    // A plan that is built has nothing of it.
+    complete.mockResolvedValueOnce(PLAN);
+    await click("Tweak it");
+    await click("Regenerate", 1200);
+    expect(container.textContent).toContain("A steady plan for you.");
+    expect(times()).toBe(0);
+    // Three plans, each with the builder's own dwell.
+  }, 20_000);
+
+  it("as a meal: who to call in place of an estimate, and the next meal is estimated", async () => {
+    await agree();
+    await addFood();
+    complete.mockResolvedValueOnce(LINE);
+    await typeInto(describeBox()!, WORDS);
+    await click("Estimate");
+    expect(container.querySelector(".notice-error")!.textContent).toBe(LINE);
+    expect(container.textContent).not.toMatch(/No foods recognized|Try again/);
+    complete.mockResolvedValueOnce(MEAL);
+    await typeInto(describeBox()!, "grilled chicken");
+    await click("Estimate");
+    expect(container.textContent).toContain("Grilled chicken");
+    expect(times()).toBe(0);
+  });
+});
+
 /** Live finding L4: each of these is paid for by the call. */
 describe("a double click", () => {
   async function doubleClick(text: string, ms = 0) {

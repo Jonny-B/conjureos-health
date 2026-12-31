@@ -184,6 +184,8 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
   // weight is still being typed ("5" on the way to "55").
   const aim = { direction, heightCm, weightKg, goalWeightKg: (goalWeightKg ?? 0) < MIN_WEIGHT_KG ? undefined : goalWeightKg };
   const lowWeight = !gatedByAnswers && rulesOutWeightLoss(aim);
+  // Who to call, for someone whose goal said they may be in danger: read before the plan.
+  const inDanger = /If you are in danger\b.*/s.exec(preview?.failureReason ?? "")?.[0];
   const gated = gatedByAnswers || lowWeight;
   const effectiveMode = resolveSafeMode(mode, intake, aim);
   const tracksFood = modeTracksFood(effectiveMode);
@@ -569,11 +571,16 @@ export function WizardScreen({ onComplete, onClose, units = "metric", profile, e
             </div>
           ) : (
             <>
+              {inDanger && (
+                <div className="notice notice-error" role="alert">
+                  <div>{inDanger}</div>
+                </div>
+              )}
               {preview.usedFallback && (
                 <div className="notice notice-soft">
                   <div>
                     We used a safe starter plan for now — tweak it or regenerate any time.
-                    {preview.failureReason && (
+                    {preview.failureReason && !inDanger && (
                       <div className="muted small">Why the AI didn't generate one: {preview.failureReason}</div>
                     )}
                   </div>

@@ -160,6 +160,8 @@ export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. T
   if (m.includes("ran out of room") || (err instanceof Error && err.name === "AIRanOutOfRoomError")) {
     return RAN_OUT_MESSAGE;
   }
+  // An answer that was this line and no more (features/safety/dangerLine.ts).
+  if (/^If you are in danger\b/.test(raw)) return raw;
   const danger = DANGER_LINE.exec(raw)?.[1];
   if (danger) return `The AI declined to answer that. ${danger}`;
   if (isRefusal(err)) return "The AI declined to answer that.";

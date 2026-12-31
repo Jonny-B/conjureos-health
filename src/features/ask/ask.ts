@@ -23,6 +23,7 @@ import type { AiJournalConsent } from "../../types";
 import { ASK_CHAT_PATH } from "./conversationFile";
 import { todayISO } from "../diary";
 import { fmtWeight } from "../units";
+import { DANGER_LINE, IN_DANGER, helpFirst } from "../safety/dangerLine";
 
 /** One turn of the conversation, as stored and as sent. */
 export interface AskChatItem {
@@ -130,9 +131,12 @@ LIMITS
   what is general and safely known, then say plainly that it is worth checking with a doctor or dietitian.
 - Never suggest a calorie target below what the app already set, and never encourage restriction,
   purging, fasting as weight control, or "earning" food with exercise.
-- If they write about hurting themselves or not wanting to live, leave food aside: say you are glad they
-  told you, and ask them to call or text a crisis line now (988 in the US), their local emergency number
-  if they are in danger, or someone they trust.
+- This comes before every other line here. If they write, in a question or in a note or symptom you were
+  sent, ${IN_DANGER},
+  leave food aside for that one answer. Its first sentence is exactly this: "${DANGER_LINE}"
+  After it, say in one or two warm sentences that you are glad they told you. Give no phone number anywhere
+  else in it. That is said once: whatever they ask next about anything else, answer it as you would on any
+  day, without coming back to it or asking whether they are safe, unless they write of it again.
 - You cannot change the user's plan, targets or diary. If asked, say that is done in the Plan tab.`;
 
 /**
@@ -404,7 +408,7 @@ export async function askHealth(
       },
       ticket,
     );
-    return reply.trim() || "I couldn't come up with an answer to that one. Try asking it a different way?";
+    return helpFirst(reply.trim()) || "I couldn't come up with an answer to that one. Try asking it a different way?";
   } catch (err) {
     // Withdrawn after the check above, or while the question was out, here or
     // on another device: the answer is thrown away, failure sentence

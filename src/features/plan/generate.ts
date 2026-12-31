@@ -24,6 +24,7 @@ import { validatePlan } from "./validate";
 import { fallbackPlan } from "./fallbackTemplates";
 import { toIntInRange } from "../num";
 import { shorten } from "../shorten";
+import { DANGER_LINE, IN_DANGER, throwIfInDanger } from "../safety/dangerLine";
 
 /**
  * Kept deliberately small: a plan is a summary, an optional calorie number and
@@ -43,7 +44,8 @@ Rules:
 - 3 to 6 goals, each a short daily/weekly action tied to their goal. Use "nutrition" for food and "habit" for everything else.
 - No exercise or workout goals of any kind: this app tracks food, and movement is tracked separately.
 - Never plan weight loss, or eating less, for someone whose weight is, or whose goal in their own words would be, below a BMI of 18.5 for their height. Plan steady, regular meals instead.
-- Output ONLY the JSON. No prose, no markdown fences.`;
+- Output ONLY the JSON. No prose, no markdown fences.
+- ONE EXCEPTION, before every other rule: if their goal in their own words says ${IN_DANGER}, plan nothing. Instead of the JSON, answer with exactly this sentence and nothing else: "${DANGER_LINE}"`;
 
 const MAX_GOALS = 8;
 
@@ -203,6 +205,7 @@ async function generateCore(input: PlanInput, priorReasons?: string[]): Promise<
     maxTokens: 4000,
     tier: "capable",
   });
+  throwIfInDanger(raw);
   const res = parseCore(raw);
   if (!res.plan && import.meta.env.DEV) {
     // eslint-disable-next-line no-console
