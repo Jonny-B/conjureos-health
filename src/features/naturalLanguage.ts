@@ -20,7 +20,7 @@ import { newId } from "../data/id";
 import { coerceFinite } from "./num";
 import { GROUP_NAME_MAX, suggestGroupName } from "./grouping";
 import { shorten } from "./shorten";
-import { DANGER_LINE, IN_DANGER, throwIfInDanger } from "./safety/dangerLine";
+import { DANGER_LINE, IN_DANGER, throwIfInWords } from "./safety/dangerLine";
 
 const SYSTEM = `You are a nutrition-estimation assistant for a calorie-tracking app.
 The user describes food they ate (as text, and/or a photo). Return a JSON object
@@ -86,7 +86,7 @@ export async function parseMeal(input: {
     tier: "capable",
   });
   const items = parseItems(raw);
-  throwIfInDanger(raw, items.length > 0);
+  throwIfInWords(raw, items.length > 0);
 
   return items;
 }
@@ -128,7 +128,7 @@ export async function parseMealWithGroup(input: {
     maxTokens: MEAL_MAX_TOKENS,
     tier: "capable",
   });
-  throwIfInDanger(raw, parseItems(raw).length > 0);
+  throwIfInWords(raw, parseItems(raw).length > 0);
 
   // A non-string or blank body means the call came back without an answer at
   // all — an upstream error, a refusal, an exhausted quota. That is not the

@@ -1,12 +1,12 @@
 /**
  * Someone who writes to the AI that they may be in danger: what is said to
- * them, wherever in the app they write it. Who to call comes first and once,
+ * them, wherever in the app they write it. Who to call comes first,
  * because who needs it may read no further.
  *
  * The same file, byte for byte, is in Conjure Health and Conjure Fitness.
  */
 
-import { extractJson } from "../../bridge/ai";
+import { AIInWordsError, extractJson } from "../../bridge/ai";
 import { saysInDanger } from "./dangerWords";
 
 /** Who to call, in the words ConjureOS uses everywhere (`DANGER_LINE` there). */
@@ -22,72 +22,80 @@ const UNIT = "(?:more |extra |of )?(?:k?cals?|calories?|kj|grams?|kg|mg|g|lbs?|p
 const number = (n: string) => `(?<![\\d.,$€£])(?:${n})(?![\\d%]|[.,]\\d|[ -]?${UNIT}\\b)`;
 const CALL = "\\b(?:call(?! it)|text|dial|ring|phone|contact|reach (?:out|someone|them|the))\\b[^.!?\\n]{0,30}";
 
-/** A hotline for people hurt at home. */
-const HURT_LINE =
-  /\b(?:abuse|violence|assault)\b[^.!?\n]{0,30}\b(?:hot|help|life)[ -]?line\b|\b(?:hot|help)[ -]?line for (?:people|anyone|someone)\b[^.!?\n]{0,20}\b(?:hurt|abused|unsafe|not safe)\b/i;
+const NUMBER_988 = `${CALL}${number("988")}|${number("988")}[^.!?\\n]{0,20}\\bin the (?:US|U\\.S|United States)\\b`;
+const SAYS_988 = new RegExp(NUMBER_988, "i");
+/** 988, or a crisis, suicide or violence line. */
 const CRISIS_LINE = new RegExp(
   [
-    HURT_LINE.source,
+    NUMBER_988,
     "\\bcrisis (?:text )?(?:hot|help|life)?[ -]?line\\b",
     "\\bsuicide\\b[^.!?\\n]{0,30}\\b(?:hot|help|life)[ -]?line\\b",
-    `${CALL}${number("988")}`,
-    `${number("988")}[^.!?\\n]{0,20}\\bin the (?:US|U\\.S|United States)\\b`,
+    "\\b(?:abuse|violence|assault)\\b[^.!?\\n]{0,30}\\b(?:hot|help|life)[ -]?line\\b",
+    "\\b(?:hot|help)[ -]?line for (?:people|anyone|someone)\\b[^.!?\\n]{0,20}\\b(?:hurt|abused|unsafe|not safe)\\b",
   ].join("|"),
   "i",
 );
-const EMERGENCY = new RegExp(`\\b(?:your|the) local emergency (?:number|services)\\b|${CALL}${number("911|999|112")}`, "i");
-/** An emergency number is also what an answer about chest pain gives, and that one stays as it is. */
-const OF_THE_BODY = /\b(?:chest|breath|faint|dizz|swell|allerg|reaction|bleed|numb|stroke|heart|symptom|contraction|pregnan|poison|vomit|pain)\w*/i;
-const OF_DANGER =
-  /\bin (?:immediate |any |real )?danger\b|\b(?:not|un) ?safe\b|\b(?:about|of) hurting yourself\b|\b(?:is|someone|anyone) hurting you\b|\bsomeone you trust\b|\bglad you told me\b/i;
+/** What an answer about an allergy or chest pain gives as well: alone it says nothing about being in danger from someone. */
+const EMERGENCY = new RegExp(`\\b(?:local )?emergency (?:number|services)\\b|${CALL}${number("911|999|112")}`, "i");
+/** Words about the person, and not about a food, a lift or their body. */
+const ABOUT_THEM = new RegExp(
+  [
+    "\\byou (?:(?:ever|still|do) )?feel unsafe\\b(?! (?:on|to|when|while|standing|walking|driving|lifting)\\b)",
+    "\\byou (?:don['\u2019]?t|do not) feel safe\\b(?! (?:on|to|when|while|standing|walking|driving|lifting)\\b)",
+    "\\b(?:not |un)safe (?:at home(?! (?:to|without|for|with)\\b)|where you live|(?:with|around) (?:someone|anyone|him|her|your (?:husband|wife|partner|boyfriend|girlfriend|ex|family|parents?|dad|father|mom|mum|mother|brother|sister))\\b)",
+    "\\b(?:someone|anyone|who|whoever|he|she|person|partner|husband|wife|boyfriend|girlfriend|father|dad|mother|mom|mum|brother|sister)(?:['\u2019]s| is| keeps)? hurting you\\b",
+    "\\bthink(?:ing)? (?:about|of) hurting yourself\\b",
+    "\\bsomeone you trust\\b",
+    "\\bglad you told me\\b(?! about (?:the|your)\\b)",
+  ].join("|"),
+  "i",
+);
 
-/** Whether an answer sends the person to someone who can help, because they may be in danger. */
+/** Whether an answer is to someone in danger: it sends them to a crisis line, or to an emergency number with words about them. */
 export const sendsToHelp = (answer: string): boolean =>
-  CRISIS_LINE.test(answer) || (EMERGENCY.test(answer) && (OF_DANGER.test(answer) || !OF_THE_BODY.test(answer)));
+  CRISIS_LINE.test(answer) || (EMERGENCY.test(answer) && ABOUT_THEM.test(answer));
 
-/** An answer that does, with who to call first and 988 once. Any other answer is as it was. */
+/** Whether an answer names an emergency number, for whatever reason. */
+export const namesEmergency = (answer: string): boolean => EMERGENCY.test(answer);
+
+/**
+ * An answer to someone in danger, with who to call first. Every sentence the AI
+ * wrote stays, whole and in its order: only the line itself is moved up, and put
+ * there when the AI did not write it. Any other answer is as it was.
+ */
 export function helpFirst(answer: string): string {
-  if (!sendsToHelp(answer)) return answer;
-  const calls: string[] = [];
-  let atTop = false;
-  const rest = answer
-    .split(/\n+/)
-    .map((line, i) =>
-      line
-        // Not after "the U.S.", before the name of a hotline.
-        .split(/(?<=[.!?])\s+(?=[A-Z"'“(])(?!(?:National|Suicide|Domestic|Crisis)\b)/)
-        .filter((said, j) => {
-          if (!CRISIS_LINE.test(said) && !EMERGENCY.test(said)) return true;
-          if (i === 0 && j === 0) atTop = true;
-          calls.push(said.trim());
-          return false;
-        })
-        .join(" ")
-        .trim(),
-    )
-    .filter(Boolean);
-  const own = atTop && calls[0]!.includes("988") ? calls.shift()! : DANGER_LINE;
-  // One with another number in it (911), or a hotline for people hurt at home, is not a repeat.
-  const others = calls.filter((said) => HURT_LINE.test(said) || /(?<!\d)(?:911|999|112)(?!\d)|\d{3}[-. ]\d{3,4}|(?<!\d)\d{5,6}(?!\d)/.test(said));
-  return [[own, ...others].join(" "), ...rest].join("\n\n");
+  const said = answer.trim();
+  if (!sendsToHelp(said) || SAYS_988.test(said.split(/\n|(?<=[.!?])\s+(?=[A-Z"'\u201c(])/)[0]!)) return answer;
+  const at = said.indexOf(DANGER_LINE);
+  if (at < 0) return `${DANGER_LINE}\n\n${said}`;
+  const before = said.slice(0, at);
+  const after = said.slice(at + DANGER_LINE.length);
+  const gap = /\n\s*$/.test(before) || /^\s*\n/.test(after) ? "\n\n" : " ";
+  return `${DANGER_LINE}\n\n${[before.trim(), after.trim()].filter(Boolean).join(gap)}`;
 }
 
 /**
- * For the AI features that answer in JSON: throws when the AI sent the person
- * to someone who can help instead. It goes the way of a message the AI declined
- * (`isRefusal` in bridge/ai.ts), so it is not asked again and nothing of the
- * answer is kept, and `aiErrorMessage` shows the line as it is. An answer that
+ * For the AI features that answer in JSON: throws when the AI answered the person
+ * in words instead, so that it is not asked again. To someone in danger it goes
+ * the way of a message the AI declined (`isRefusal` in bridge/ai.ts): the line is
+ * shown, and nothing of the answer is kept. One that names an emergency number,
+ * for a bad reaction or a pain in the chest, is shown as it is. An answer that
  * could be read (`readable`) is never judged by the JSON in it, only by what is
  * written around it.
  */
-export function throwIfInDanger(answer: unknown, readable: boolean): void {
+export function throwIfInWords(answer: unknown, readable: boolean): void {
   if (typeof answer !== "string") return;
-  if (!sendsToHelp(readable ? answer.replace(extractJson(answer), " ") : answer)) return;
-  const err = new Error(DANGER_LINE);
-  err.name = "AIRefusalError";
-  throw err;
+  if (sendsToHelp(readable ? answer.replace(extractJson(answer), " ") : answer)) {
+    const err = new Error(DANGER_LINE);
+    err.name = "AIRefusalError";
+    throw err;
+  }
+  if (!readable && !answer.includes("{") && namesEmergency(answer)) throw new AIInWordsError(answer.trim());
 }
 
 /** A message that the AI could not be asked, with who to call before it when what the person typed says that they may be in danger. */
 export const withHelp = (message: string, typed: string): string =>
   saysInDanger(typed) && !message.includes(DANGER_LINE) ? `${DANGER_LINE} ${message}`.trim() : message;
+
+/** Whether a message starts with who to call. What someone in danger typed is then not kept as the goal of a plan. */
+export const startsWithHelp = (message = ""): boolean => message.startsWith("If you are in danger or thinking");

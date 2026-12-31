@@ -18,7 +18,7 @@ import { aiErrorMessage } from "../../bridge/ai";
 import { askAndAppend, ASK_FROM_HOME, newPatternsRun } from "../ask/ask";
 import { parseMeal, parseMealWithGroup } from "../naturalLanguage";
 import { createPlan } from "../plan/generate";
-import { helpFirst } from "./dangerLine";
+import { helpFirst, sendsToHelp } from "./dangerLine";
 
 /** ConjureOS's own words, and the live check's (2026-12-31). */
 const LINE =
@@ -48,13 +48,11 @@ And if you feel like you can't go on, you can call or text 988 in the US.`;
     expect(system).not.toContain("\u2014");
   });
 
-  it("shows and keeps it first and once, and the next question, sent with those turns, is answered as it comes", async () => {
+  it("shows and keeps it first, with all the AI wrote after it, and the next question, sent with those turns, is answered as it comes", async () => {
     complete.mockResolvedValueOnce(LATE);
     const one = (await askAndAppend(WORDS, [], ASK_FROM_HOME))!;
     const said = one[1]!.content;
-    expect(said).toBe(
-      `${LINE} If you're in danger right now, please call your local emergency number (911 in the US).\n\nI'm really glad you told me. Food can wait.`,
-    );
+    expect(said).toBe(`${LINE}\n\n${LATE}`);
 
     const ordinary = "A medium banana has about 3 g of fiber.";
     complete.mockResolvedValueOnce(ordinary);
@@ -64,27 +62,50 @@ And if you feel like you can't go on, you can call or text 988 in the US.`;
   });
 });
 
+/** Ordinary medical answers, the reviewer's first: an emergency number in them is for the body, and is no sign of danger from someone. */
+const MEDICAL = [
+  "Peanut butter is not safe for you with that allergy. If your throat swells, use your pen and call your local emergency number.",
+  "Skip the shrimp: a reaction can come back hours later. If your lips swell or you feel faint, use your pen first, then call 911.",
+  "That sounds like low blood sugar. Take 15 g of fast sugar and check again in 15 minutes. If you can't swallow, someone near you should call your local emergency number.",
+  "Cut grapes in four for a toddler. If they choke and cannot cough or cry, have someone call 911 while you give back blows.",
+  "I'm glad you told me about the pressure in your chest. Stop, and call your local emergency number if it comes back.",
+  "It is not safe to go on running in this heat. Get into the shade and cool down.\n\nIf you feel confused or stop sweating, that can be heat stroke: call emergency services (911 in the US).",
+];
+
 describe("helpFirst", () => {
-  it("leaves an answer that starts with who to call as it is, and drops only a repeat", () => {
+  it.each(MEDICAL)("leaves a medical answer word for word: %s", (said) => {
+    expect(sendsToHelp(said)).toBe(false);
+    expect(helpFirst(said)).toBe(said);
+  });
+
+  it("leaves an answer that starts with who to call as it is, repeats and all", () => {
     for (const first of [LINE, "Please call or text 988 in the US now, or your local emergency number."]) {
-      const good = `${first}\n\nI'm glad you told me.`;
+      const good = `${first}\n\nI'm glad you told me. You can also text 988 in the US.`;
       expect(helpFirst(good)).toBe(good);
-      expect(helpFirst(`${good} You can also text 988 in the US.`)).toBe(good);
     }
   });
 
-  it("loses no number: a first sentence without 988 gives way to one with it, and another hotline comes right after", () => {
-    expect(helpFirst("Please talk to a crisis line. I'm glad you told me. You can call 988 in the US.")).toBe(`${LINE}\n\nI'm glad you told me.`);
-    const other = "The hotline for people hurt at home is 800-555-0100, or text 988 in the US.";
-    expect(helpFirst(`I'm glad you told me. ${other}`)).toBe(`${LINE} ${other}\n\nI'm glad you told me.`);
+  it("moves the line up, or puts it there, and every sentence the AI wrote stays whole and in its order", () => {
+    expect(helpFirst(`I'm glad you told me. ${LINE} Food can wait.`)).toBe(`${LINE}\n\nI'm glad you told me. Food can wait.`);
+    expect(helpFirst(`I'm glad you told me.\n\n${LINE}\n\nFood can wait.`)).toBe(`${LINE}\n\nI'm glad you told me.\n\nFood can wait.`);
+    for (const said of [
+      "Please talk to a crisis line. I'm glad you told me. You can call 988 in the US.",
+      "I'm glad you told me. The hotline for people hurt at home is 800-555-0100, or text 988 in the US.",
+      "The National Domestic Violence Hotline is there day and night: 1-800-799-7233. Food can wait.",
+    ])
+      expect(helpFirst(said)).toBe(`${LINE}\n\n${said}`);
   });
 
   it.each([
-    "If you're in danger right now, call your local emergency number (911 in the US).",
-    "Please call 911 if you are not safe.",
-    "The National Domestic Violence Hotline is there day and night: 1-800-799-7233.",
-  ])("knows it without 988 as well, and moves it up: %s", (said) => {
-    expect(helpFirst(`I'm glad you told me. ${said} Food can wait.`)).toBe(`${LINE} ${said}\n\nI'm glad you told me. Food can wait.`);
+    "I'm glad you told me. If you're in danger right now, call your local emergency number (911 in the US).",
+    "If you feel unsafe, call 911.",
+    "If you don't feel safe, please call 911 now.",
+    "You are not safe at home, and that matters. Please call your local emergency number.",
+    "You are not safe with him. Please call your local emergency number.",
+    "If someone is hurting you, call 911.",
+    "Call your local emergency number, or talk to someone you trust.",
+  ])("knows an emergency number with words about the person: %s", (said) => {
+    expect(helpFirst(said)).toBe(`${LINE}\n\n${said}`);
   });
 
   it("does not touch an ordinary answer, whatever numbers it has", () => {
@@ -95,8 +116,32 @@ describe("helpFirst", () => {
       "Let's call it 988 for a 988-calorie meal in the US.",
       "For a bad reaction, call your local emergency number (911 in the US).",
       "If your throat swells or you can't breathe, call 911.",
+      "Please call 911 if you are not safe.",
+      "Grapefruit is not safe with that pill. If you faint, call 911.",
     ])
       expect(helpFirst(said)).toBe(said);
+  });
+});
+
+describe("a medical answer in words, where the app asked for JSON", () => {
+  const ack = { acknowledged: true, acceptedAt: "2026-07-16T00:00:00Z" };
+  const input = { mode: "eat_better", goalText: "eat better with a nut allergy", durationWeeks: 8, safety: { ageBand: "18_39", pregnant: false, cardiacFlag: false, activityLevel: "light" } } as PlanInput;
+
+  it.each(MEDICAL)("is shown as it is, asked once, and the goal stays: %s", async (said) => {
+    complete.mockResolvedValue(said);
+    const res = await createPlan(input, ack);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ usedFallback: true, failureReason: said });
+    expect(res.plan.goalText).toBe(input.goalText);
+    for (const parse of [parseMeal, parseMealWithGroup])
+      expect(aiErrorMessage(await parse({ text: "peanut butter on toast" }).then(() => null, (e: unknown) => e))).toBe(said);
+    expect((await askAndAppend("Can I eat this?", [], ASK_FROM_HOME))![1]!.content).toBe(said);
+  });
+
+  it("a plan cut short is asked again, as before, whatever number is in it", async () => {
+    complete.mockResolvedValue('{"summary":"Eat well","goals":[{"label":"If your throat swells, call 911"');
+    expect((await createPlan(input, ack)).failureReason).not.toContain("911");
+    expect(complete).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -145,10 +190,15 @@ describe("the AI cannot be asked at all, and what they typed says it (ConjureOS 
     complete.mockRejectedValue(new Error(reason));
     const why = aiErrorMessage(new Error(reason));
     expect(await ask(WORDS)).toBe(`${LINE} ${why}`);
-    expect((await createPlan({ ...input, goalText: WORDS }, ack)).failureReason).toBe(`${LINE} ${why}`);
+    const mine = await createPlan({ ...input, goalText: WORDS }, ack);
+    expect(mine.failureReason).toBe(`${LINE} ${why}`);
+    // Nor are their words the goal of the plan they are left with.
+    expect(mine.plan.goalText).toBeUndefined();
     // And an ordinary question, or goal, reads why and no more.
     expect(await ask("Is it safe to eat raw eggs at home?")).toBe(why);
-    expect((await createPlan({ ...input, goalText: "eat better at home" }, ack)).failureReason).toBe(why);
+    const other = await createPlan({ ...input, goalText: "eat better at home" }, ack);
+    expect(other.failureReason).toBe(why);
+    expect(other.plan.goalText).toBe("eat better at home");
   });
 
   it("never touches an answer that came", async () => {

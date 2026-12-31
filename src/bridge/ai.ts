@@ -128,6 +128,13 @@ export const isRefusal = (err: unknown): boolean =>
   err instanceof Error && (err.name === "AIRefusalError" || /declined this request/i.test(err.message));
 
 /**
+ * The AI answered in words, not in the shape an app feature asked for, and named an
+ * emergency number: what it wrote is shown as it is, and it is not asked again
+ * (features/safety/dangerLine.ts).
+ */
+export class AIInWordsError extends Error {}
+
+/**
  * ConjureOS's sentence for someone who may be in danger, which a message the AI
  * declined carries (an older ConjureOS sends none). It is all that is said: the
  * message may have been about hurting themselves.
@@ -151,6 +158,7 @@ const DANGER_LINE = /declined this request.*?(If you are in danger\b.*)/is;
 export function aiErrorMessage(err: unknown, fallback = "The AI didn't answer. Try again."): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
   const m = raw.toLowerCase();
+  if (err instanceof AIInWordsError) return raw;
   // Ordered most-specific first: the proxy's 402/429 bodies mention credits
   // AND limits, so "out of credits" must be decided before the daily cap.
   //
