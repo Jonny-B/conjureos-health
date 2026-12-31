@@ -1,5 +1,7 @@
 # Conjure Health, project status
 
+> **2026-12-31, 1.48.1, not published yet. ConjureOS live check on dev, area 11 (Safety).** Someone who writes that they are in danger reads the 988 line first in Ask Health, in the plan wizard and for a described meal, also when the AI declined or could not be asked, and what they typed is not kept as the plan's goal. A medical answer with an emergency number (an allergy, chest pain) is shown word for word, and what the person typed says which of the two it is. The rules are in `src/features/safety/dangerLine.ts` (the same file in Conjure Fitness) and `dangerWords.ts` (the same file in Conjure Fitness and The Living Table).
+>
 > **2026-12-30, 1.48.0, on the dev store. ConjureOS bug hunt, area 11 (Safety).** No plan or target to lose weight when the current or the goal BMI is under 18.5, and none under 1,200 or 1,500 calories, typed or by the AI; the reason is always on the screen. A plan is worked out from the weight weighed last (weigh-ins carry the time they were saved). A person who writes that they are in danger is told who to call, and an account ConjureOS turned away is told why.
 >
 > **2026-12-24, 1.47.1, on the dev and prod stores.** The summary Chat may read is written only when something in it changed, and the copies ConjureOS keeps of it go with it (live test D8, Q4): with two devices open they piled up, and withdrawing the AI agreement left them.
