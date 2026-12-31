@@ -5,7 +5,7 @@
  * Params here arrive from other, untrusted apps, so the assertions are as much
  * about what these handlers REFUSE as what they do.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import type {
   DiaryEntry,
   FoodItem,
@@ -17,6 +17,8 @@ import type {
   WeightEntry,
   WorkoutSession,
 } from "../types";
+
+import { LATEST_WAIT_MS } from "./actions";
 
 type Handler = (params?: unknown) => Promise<unknown>;
 
@@ -1314,5 +1316,42 @@ describe("a read made for a model needs the AI agreement", () => {
       .sort();
     const { AI_READ_ACTIONS } = await import("./actions");
     expect([...AI_READ_ACTIONS].sort()).toEqual(reads);
+  });
+});
+
+/* An app that is not on screen does not look for what other devices saved, so
+ * an action called there answered from an old list (ConjureOS bug hunt d14). */
+describe("what another device saved", () => {
+  const seen = repo as { refresh?: () => Promise<void> };
+  afterEach(() => {
+    delete seen.refresh;
+    vi.useRealTimers();
+  });
+
+  it("is taken in before an action answers", async () => {
+    seen.refresh = async () => {
+      await Promise.resolve();
+      db.weights = [{ date: today(), weightKg: 71 } as WeightEntry];
+      db.water = [{ id: "w9", date: today(), ml: 500, loggedAt: new Date().toISOString() } as WaterEntry];
+    };
+    expect(await call("dayWellbeing", {})).toMatchObject({ waterMl: 500 });
+  });
+
+  it("is not waited for longer than it takes, and an action answers with what is here", async () => {
+    vi.useFakeTimers();
+    seen.refresh = () => new Promise<void>(() => {});
+    let answer: unknown;
+    void call("dayWellbeing", {}).then((r) => (answer = r));
+    await vi.advanceTimersByTimeAsync(LATEST_WAIT_MS - 1);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toBeTruthy();
+  });
+
+  it("is not looked at without the agreement to keep health data", async () => {
+    seen.refresh = vi.fn(async () => {});
+    consentGranted = false;
+    await expect(call("dayWellbeing", {})).rejects.toThrow("NEEDS_CONSENT");
+    expect(seen.refresh).not.toHaveBeenCalled();
   });
 });

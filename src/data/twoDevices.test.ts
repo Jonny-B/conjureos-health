@@ -856,6 +856,23 @@ describe("two tabs", () => {
 });
 
 describe("looking", () => {
+  it("what another device saved is taken in when asked for, with the app off screen", async () => {
+    // An action called in an app behind Home (ConjureOS bug hunt d14). The copy
+    // that lost to another device's save counts too.
+    await bothOpen();
+    await desk.on(log("Eggs"));
+    desk.sync();
+    phone.sync();
+    const copy = "store.json.conflict." + (Date.now() + 1);
+    phone.files.set(copy, JSON.stringify({ ...JSON.parse(phone.files.get("store.json")!), diary: [{ id: "x", date: DAY, loggedAt: new Date().toISOString(), meal: "lunch", quantity: 1, food: food("Soup") }] }));
+    expect(await names(phone)).toEqual(["Porridge"]);
+    await phone.on(async (r) => {
+      vi.stubGlobal("document", { visibilityState: "hidden" });
+      await r.refresh();
+    });
+    expect(await names(phone)).toEqual(["Eggs", "Porridge", "Soup"]);
+  });
+
   it("coming back to the front is one look, however the browser says it", async () => {
     await bothOpen();
     phone.reads = phone.lists = 0;

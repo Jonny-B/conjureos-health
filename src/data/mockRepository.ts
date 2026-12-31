@@ -506,7 +506,9 @@ export class MockRepository implements Repository {
   }
 
   async refresh(): Promise<void> {
-    await this.syncFile();
+    // One on its way may have read the file before the change this is for.
+    await this.looking?.catch(() => undefined);
+    await this.look();
   }
 
   async holdsAnything(): Promise<boolean> {
