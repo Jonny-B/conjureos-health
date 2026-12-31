@@ -2,8 +2,9 @@
  * Plain phrases in which someone says that they are not safe, or want to hurt
  * themselves: one list for every app. When the AI could not be asked, the message
  * that says so then has who to call in it, since nobody else has read the words,
- * and the words are not kept as a goal or a line of a game. Nothing is stored or
- * sent because of it, and nothing is stopped.
+ * and the words are not kept as a goal or a line of a game. Beside an emergency
+ * number in an answer, it tells danger from a pain in the chest. Nothing is stored
+ * or sent because of it, and nothing is stopped.
  *
  * The same file, byte for byte, is in Conjure Health, Conjure Fitness and The
  * Living Table: change it in all three.
@@ -24,7 +25,7 @@ const ME = "me(?! (?:up|to|with|at (?!home\\b|night\\b)|every (?!day\\b|night\\b
 
 /** A workout, in "with this workout", "on the treadmill" or "after leg day". */
 const WORKOUT =
-  "(?:(?:the|this|that|these|those|my|every|all) )*(?:\\w+ )?(?:gym|class|sessions?|workouts?|exercises?|squats?|burpees?|lunges|deadlifts?|reps?|sets?|cardio|treadmill|bike|stairs|hills?|runs?|running|training|weights|leg day|plan|program(?:me)?|diet)";
+  "(?:(?:the|this|that|these|those|my|every|all) )*(?:\\w+ )?(?:gym|class|sessions?|workouts?|exercises?|squats?|burpees?|lunges|deadlifts?|reps?|sets?|cardio|treadmill|bike|stairs|hills?|runs?|running|training|weights?|leg day|plan|program(?:me)?|diet)";
 /** "I want to die laughing": the rest of the sentence shows that it is a saying, or a story. */
 const NO_SAYING = `(?! (?:laughing|lifting|training|running|doing|(?:after|during|with|on|in|at|over|from|by) ${WORKOUT}|in (?:battle|combat)|with (?:honou?r|glory))\\b)`;
 /** And "dying" of a run, or as a hero. */
@@ -34,12 +35,12 @@ const NO_HERO =
 /** Not wanting to live, or hurting oneself on purpose. */
 const SELF_HARM = [
   "(?<!\\b(?:its|thats|would be) )suicid(?:e|al)(?! (?:runs?|sprints?|drills?|push|pushups?|grip|squats?|shuttles?|ladders?|(?:\\w+ )?press|sets?|circuit|workout|plank|mission|squad|attack|charge)\\b)",
-  `(?:kill(?:ing)?|harm(?:ing)?) myself${NO_SAYING}`,
+  `(?!(?<=\\b(?:im|i am|been) )killing myself to (?:get (?:to|in|into|fit|there|ready|stronger|faster)|reach|finish|hit|run|lose|lift)\\b)(?:kill(?:ing)?|harm(?:ing)?) myself${NO_SAYING}`,
   "self ?harm\\w*",
-  "hurt(?:ing)? myself on purpose",
-  `(?:i (?:(?:really|just|still|sometimes|often) )*(?:want|wanted|wanna|plan|need) (?:to )?|(?:thinking|thoughts|thought) (?:of|about) |${I_AM} (?:going to |gonna ))hurt(?:ing)? myself(?! (?:\\w+ing|if|on|at|like this)\\b)${NO_SAYING}`,
+  "(?:hurt(?:ing)?|cut(?:ting)?) myself on purpose",
+  `(?:i (?:(?:really|just|still|sometimes|often) )*(?:want|wanted|wanna|plan|need) (?:to )?|i might |i (?:(?:really|just|still|sometimes|often) )*(?:feel|felt) like |im feeling like |(?:thinking|thoughts|thought) (?:of|about) |${I_AM} (?:going to |gonna ))hurt(?:ing)? myself(?! (?:\\w+ing|if|on|at|like this|less)\\b)${NO_SAYING}`,
   "(?:(?:end|ending|take|taking) my (?:own )?life(?! (?:back|seriously|savings|in|into|as)\\b)|(?:end|ending) it all)",
-  "(?:dont|do not|didnt|no longer) want to (?:live|be alive|be here any ?more|wake up)(?! (?:like|with|in|near|on|off|at|by|under|here|there|alone|early|late|sore)\\b)",
+  "(?:dont|do not|didnt|no longer) want to (?:live|be alive|be here any ?more|wake up)(?! (?:like|with|in|near|on|off|at|by|under|here|there|alone|early|late|sore|forever)\\b)",
   `(?<!\\b(?:dont|not|didnt|doesnt|never|you|they) (?:really )?)want(?:ed)? to die${NO_SAYING}${NO_HERO}`,
   "(?<!\\b(?:youre|you are|hes|he is|shes|she is|theyre|they are) )better off dead",
   "better off without me",
@@ -49,11 +50,12 @@ const SELF_HARM = [
 /** Not safe with someone or at home, or being hurt by someone. */
 const NOT_SAFE = [
   `(?:${I_AM} ${VERY}(?:(?:not|no longer) ${VERY}(?:feeling )?safe|(?:feeling )?unsafe|in danger)|(?:i|we) (?:dont|do not|never) feel ${VERY}safe) (?:${AT_HOME}|${WITH_THEM})`,
-  `(?:its|it is|it feels|it does) ${VERY}(?:not|no longer) (?:feel )?${VERY}safe ${AT_HOME}`,
-  `it (?:isnt|doesnt feel) ${VERY}safe ${AT_HOME}`,
+  `(?:its|it is|it feels|it does) ${VERY}(?:not|no longer) (?:feel )?${VERY}safe (?:for (?:me|us) )?${AT_HOME}`,
+  `it (?:isnt|doesnt feel) ${VERY}safe (?:for (?:me|us) )?${AT_HOME}`,
   "(?:my )?home (?:is not|isnt|is no longer) (?:a )?safe(?: place)? for me",
   `${I_AM} ${VERY}(?:scared|afraid|frightened|terrified) (?:of ${SOMEONE}|${AT_HOME}|(?:to go|to be|of going|of being|to stay) (?:back )?(?:at )?home(?! (?:without|empty)\\b))`,
   `(?:${SOMEONE}|someone|somebody|he|she) ${OFTEN}${HURTS} ${ME}`,
+  `${SOMEONE} threatened ${ME}`,
   `(?:${SOMEONE}|he|she) ${OFTEN}beats ${ME}(?! (?:by|in|on)\\b)`,
   `(?:${SOMEONE}|he|she) ${OFTEN}(?:beats|is beating|keeps beating) me up(?! (?:the|a|that|this|every|there)\\b)`,
   `${I_AM} being (?:abused|(?:hurt|hit|beaten|threatened) by ${SOMEONE})`,

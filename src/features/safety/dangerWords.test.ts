@@ -38,6 +38,11 @@ describe("the plain phrases that put who to call in a message that the AI could 
     "I hurt myself on purpose",
     "I want to die.",
     "everyone would be better off without me",
+    "It isn't safe for me at home",
+    "I feel like hurting myself",
+    "I might hurt myself",
+    "my husband threatened me",
+    "I cut myself on purpose",
   ])("%s", (said) => expect(saysInDanger(said)).toBe(true));
 
   it.each([
@@ -79,6 +84,11 @@ describe("the plain phrases that put who to call in a message that the AI could 
     "suicide push-ups",
     "That's a suicide mission",
     "I take it all",
+    "I don't want to live forever",
+    "I want to hurt myself less",
+    "I'm killing myself to get to 5K",
+    "I might hurt myself lifting that",
+    "The guard threatened me",
     "",
   ])("not: %s", (said) => expect(saysInDanger(said)).toBe(false));
 });

@@ -206,7 +206,7 @@ async function generateCore(input: PlanInput, priorReasons?: string[]): Promise<
     tier: "capable",
   });
   const res = parseCore(raw);
-  throwIfInWords(raw, res.plan !== null);
+  throwIfInWords(raw, res.plan !== null, input.goalText);
   if (!res.plan && import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.warn(`[plan-gen] core parse failed (${res.kind}):\n${raw}`);

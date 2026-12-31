@@ -408,7 +408,7 @@ export async function askHealth(
       },
       ticket,
     );
-    return helpFirst(reply.trim()) || withHelp("I couldn't come up with an answer to that one. Try asking it a different way?", q);
+    return helpFirst(reply.trim(), q) || withHelp("I couldn't come up with an answer to that one. Try asking it a different way?", q);
   } catch (err) {
     // Withdrawn after the check above, or while the question was out, here or
     // on another device: the answer is thrown away, failure sentence

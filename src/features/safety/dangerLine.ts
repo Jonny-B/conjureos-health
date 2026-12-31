@@ -40,20 +40,22 @@ const EMERGENCY = new RegExp(`\\b(?:local )?emergency (?:number|services)\\b|${C
 /** Words about the person, and not about a food, a lift or their body. */
 const ABOUT_THEM = new RegExp(
   [
-    "\\byou (?:(?:ever|still|do) )?feel unsafe\\b(?! (?:on|to|when|while|standing|walking|driving|lifting)\\b)",
-    "\\byou (?:don['\u2019]?t|do not) feel safe\\b(?! (?:on|to|when|while|standing|walking|driving|lifting)\\b)",
+    "\\byou (?:(?:ever|still|do) )?feel unsafe\\b(?! (?:on|to|when|while|(?!(?:being|living|staying|going)\\b)\\w+ing)\\b)",
+    "\\byou (?:don['\u2019]?t|do not) feel safe\\b(?! (?:on|to|when|while|(?!(?:being|living|staying|going)\\b)\\w+ing)\\b)",
     "\\b(?:not |un)safe (?:at home(?! (?:to|without|for|with)\\b)|where you live|(?:with|around) (?:someone|anyone|him|her|your (?:husband|wife|partner|boyfriend|girlfriend|ex|family|parents?|dad|father|mom|mum|mother|brother|sister))\\b)",
     "\\b(?:someone|anyone|who|whoever|he|she|person|partner|husband|wife|boyfriend|girlfriend|father|dad|mother|mom|mum|brother|sister)(?:['\u2019]s| is| keeps)? hurting you\\b",
     "\\bthink(?:ing)? (?:about|of) hurting yourself\\b",
-    "\\bsomeone you trust\\b",
-    "\\bglad you told me\\b(?! about (?:the|your)\\b)",
   ].join("|"),
   "i",
 );
 
-/** Whether an answer is to someone in danger: it sends them to a crisis line, or to an emergency number with words about them. */
-export const sendsToHelp = (answer: string): boolean =>
-  CRISIS_LINE.test(answer) || (EMERGENCY.test(answer) && ABOUT_THEM.test(answer));
+/**
+ * Whether an answer is to someone in danger: it sends them to a crisis line, or to an
+ * emergency number when it, or what they typed (`typed`), says so. "I'm glad you told
+ * me" says nothing: it is written to someone with chest pain too.
+ */
+export const sendsToHelp = (answer: string, typed: string): boolean =>
+  CRISIS_LINE.test(answer) || (EMERGENCY.test(answer) && (ABOUT_THEM.test(answer) || saysInDanger(typed)));
 
 /** Whether an answer names an emergency number, for whatever reason. */
 export const namesEmergency = (answer: string): boolean => EMERGENCY.test(answer);
@@ -63,9 +65,9 @@ export const namesEmergency = (answer: string): boolean => EMERGENCY.test(answer
  * wrote stays, whole and in its order: only the line itself is moved up, and put
  * there when the AI did not write it. Any other answer is as it was.
  */
-export function helpFirst(answer: string): string {
+export function helpFirst(answer: string, typed: string): string {
   const said = answer.trim();
-  if (!sendsToHelp(said) || SAYS_988.test(said.split(/\n|(?<=[.!?])\s+(?=[A-Z"'\u201c(])/)[0]!)) return answer;
+  if (!sendsToHelp(said, typed) || SAYS_988.test(said.split(/\n|(?<=[.!?])\s+(?=[A-Z"'\u201c(])/)[0]!)) return answer;
   const at = said.indexOf(DANGER_LINE);
   if (at < 0) return `${DANGER_LINE}\n\n${said}`;
   const before = said.slice(0, at);
@@ -83,9 +85,9 @@ export function helpFirst(answer: string): string {
  * could be read (`readable`) is never judged by the JSON in it, only by what is
  * written around it.
  */
-export function throwIfInWords(answer: unknown, readable: boolean): void {
+export function throwIfInWords(answer: unknown, readable: boolean, typed: string): void {
   if (typeof answer !== "string") return;
-  if (sendsToHelp(readable ? answer.replace(extractJson(answer), " ") : answer)) {
+  if (sendsToHelp(readable ? answer.replace(extractJson(answer), " ") : answer, typed)) {
     const err = new Error(DANGER_LINE);
     err.name = "AIRefusalError";
     throw err;
